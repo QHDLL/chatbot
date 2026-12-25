@@ -47,10 +47,11 @@ e:/chatbot/
 | **NapCat（OneBot v11）** | **QQ 完整功能必需** | 对接 QQ 协议端；不装也能正常启动 Web 控制面板和网页试聊，但无法收发 QQ 消息 |
 | **Ollama + `bge-m3`** | 可选 | 开启双擎语义向量记忆；未安装时自动无缝降级为关键词半衰期记忆 |
 
-### 2. 配置 NapCat（解锁 QQ 完整功能）
-1. 下载并解压 [NapCat](https://github.com/NapNeko/NapCatQQ)（推荐 Shell 版本），运行 `napcat.bat` 并使用 **QQ 小号**扫码登录。
-2. 在 NapCat 配置中开启 **OneBot v11 正向 WebSocket 服务**，默认监听 `ws://localhost:3001`（若修改了端口，需在控制面板同步修改 `ws_url`）。
-3. **可选联动启动**：
+### 2. 配置 QQ 协议端（解锁 QQ 完整功能）
+本项目基于标准 **OneBot v11 正向 WebSocket** 协议通信，支持任意兼容 OneBot v11 的协议端（如 NapCat 历史版本、LLOneBot、Lagrange 等；注：原 `NapNeko/NapCatQQ` 仓库已清空 Release，请使用已有本地备份或其他合规 OneBot v11 协议端）：
+1. 启动协议端并使用 **QQ 小号**扫码登录。
+2. 在协议端配置中开启 **OneBot v11 正向 WebSocket 服务**，默认监听 `ws://localhost:3001`（若修改了端口，需在控制面板同步修改 `ws_url`）。
+3. **可选联动启动（若使用 NapCat Shell）**：
    - 将 NapCat 放在常见目录（如 `C:\NapCat`、`D:\NapCat`、`E:\NapCat` 或项目同级 `NapCat\`）时，启动脚本会自动识别并拉起；
    - 若放在其他位置，可复制 [`.env.local.example`](file:///e:/chatbot/.env.local.example) 为 `.env.local`，填写 `NAPCAT_BAT=你的路径\napcat.bat`（`.env.local` 已被 `.gitignore` 忽略，不会提交到 Git）。
 
