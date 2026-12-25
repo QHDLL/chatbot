@@ -13,6 +13,7 @@ import subprocess
 import sys
 import urllib.request
 import webbrowser
+import winreg
 import zipfile
 from pathlib import Path
 from typing import Optional
@@ -110,6 +111,115 @@ def find_app_dir(base_dir: Path) -> Path:
     raise RuntimeError(f"解压后的目录 {base_dir} 中未找到 versions/*/resources/app")
 
 
+def find_installed_qq() -> Optional[Path]:
+    """优先从 Windows 注册表和常见路径检测本机已安装的桌面版 QQ (NTQQ)"""
+    candidates: list[Path] = []
+
+    reg_paths = [
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Tencent\QQNT"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Tencent\QQNT"),
+        (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Tencent\QQNT"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\QQ"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\QQ"),
+    ]
+    for hive, sub in reg_paths:
+        try:
+            with winreg.OpenKey(hive, sub) as key:
+                for val_name in ("Install", "InstallLocation", "DisplayIcon", "UninstallString"):
+                    try:
+                        raw, _ = winreg.QueryValueEx(key, val_name)
+                        s = str(raw).strip().strip('"')
+                        if "," in s:
+                            s = s.split(",", 1)[0].strip().strip('"')
+                        p = Path(s)
+                        if p.is_file():
+                            p = p.parent
+                        if p not in candidates:
+                            candidates.append(p)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+
+    for drive in ("C:", "D:", "E:", "F:"):
+        for rel in (
+            r"Program Files\Tencent\QQNT",
+            r"Program Files (x86)\Tencent\QQNT",
+            r"Tencent\QQNT",
+            r"QQ",
+            r"softwares\QQNT",
+            r"softwares\QQ",
+        ):
+            p = Path(f"{drive}\\{rel}")
+            if p not in candidates:
+                candidates.append(p)
+
+    for p in candidates:
+        if (p / "QQ.exe").is_file() and (p / "versions").is_dir():
+            if list(p.glob("versions/*/resources/app/package.json")):
+                return p
+    return None
+
+
+def copy_installed_qq(src_dir: Path, dst_dir: Path):
+    """从本机已安装的 QQ 复制一份独立副本到 NapCat 目录（不修改原 QQ，不影响主号）"""
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    skip_root_names = {"uninstall.exe", "uninstall.xml", "beacon_report.log", "debug.log"}
+
+    # 1. 复制根目录程序文件（跳过卸载程序和日志）
+    for item in src_dir.iterdir():
+        if item.name.lower() in skip_root_names or item.name.lower() in ("versions", "extension"):
+            continue
+        dst = dst_dir / item.name
+        if item.is_file():
+            shutil.copy2(item, dst)
+
+    # 2. 确定当前激活版本目录，只复制最新有效版本以节省空间与时间
+    src_versions = src_dir / "versions"
+    dst_versions = dst_dir / "versions"
+    dst_versions.mkdir(parents=True, exist_ok=True)
+
+    cur_ver = ""
+    cfg_file = src_versions / "config.json"
+    if cfg_file.is_file():
+        try:
+            cfg = json.loads(cfg_file.read_text(encoding="utf-8", errors="ignore"))
+            cur_ver = str(cfg.get("curVersion") or "").strip()
+        except Exception:
+            pass
+
+    ver_dirs = [
+        d for d in src_versions.iterdir()
+        if d.is_dir() and (d / "resources" / "app" / "package.json").is_file()
+    ]
+    if not ver_dirs:
+        raise RuntimeError(f"在 {src_versions} 中未找到有效的 QQ 版本目录")
+
+    chosen_ver = next((d for d in ver_dirs if d.name == cur_ver), None)
+    if not chosen_ver:
+        chosen_ver = max(ver_dirs, key=lambda d: d.stat().st_mtime)
+
+    print(f"  选中本机 QQ 版本: {chosen_ver.name}")
+    # 复制 versions/*.json
+    for jf in src_versions.glob("*.json"):
+        shutil.copy2(jf, dst_versions / jf.name)
+    # 修正 config.json 中的 curVersion 指向选中的版本
+    dst_cfg = dst_versions / "config.json"
+    if dst_cfg.is_file():
+        try:
+            c = json.loads(dst_cfg.read_text(encoding="utf-8", errors="ignore"))
+            c["curVersion"] = chosen_ver.name
+            c["baseVersion"] = chosen_ver.name
+            dst_cfg.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
+    dst_ver_dir = dst_versions / chosen_ver.name
+    if dst_ver_dir.exists():
+        shutil.rmtree(dst_ver_dir, ignore_errors=True)
+    shutil.copytree(chosen_ver, dst_ver_dir)
+
+
 def find_local_qq_installer() -> Optional[Path]:
     """在 napcat_setup 目录或系统下载目录查找已有的 QQ 安装包"""
     # 1. napcat_setup/QQ.exe 或 QQ*.exe
@@ -119,6 +229,15 @@ def find_local_qq_installer() -> Optional[Path]:
     for p in sorted(SETUP_DIR.glob("QQ*.exe"), key=lambda x: x.stat().st_mtime, reverse=True):
         if p.stat().st_size > 50 * 1024 * 1024:
             return p
+    # 2. 系统下载目录中已有的 QQ 安装包
+    downloads_dir = Path(os.path.expanduser("~")) / "Downloads"
+    if downloads_dir.is_dir():
+        dl_candidates = [
+            p for p in downloads_dir.glob("QQ*.exe")
+            if p.is_file() and p.stat().st_size > 50 * 1024 * 1024
+        ]
+        if dl_candidates:
+            return max(dl_candidates, key=lambda x: x.stat().st_mtime)
     return None
 
 
@@ -184,42 +303,46 @@ def main():
     TMP_DIR.mkdir(parents=True, exist_ok=True)
 
     try:
-        # 1. 获取或下载 QQ.exe
-        local_qq = find_local_qq_installer()
-        qq_installer = TMP_DIR / "QQ.exe"
-        if local_qq:
-            print(f"\n[1/5] 检测到本地已放置 QQ 安装包，直接复用: {local_qq}")
-            qq_installer = local_qq
+        # 1. 优先复用本机已安装的 QQ（最快、免下载，且不影响原 QQ）
+        installed_qq = find_installed_qq()
+        if installed_qq:
+            print(f"\n[1/4] 检测到本机已安装 QQ: {installed_qq}")
+            print(f"[2/4] 正在复制独立副本到 {TARGET_DIR}（不会修改原 QQ）...")
+            copy_installed_qq(installed_qq, TARGET_DIR)
         else:
-            print("\n[1/5] 正在尝试从腾讯官方接口拉取最新 64 位 NTQQ...")
-            try:
-                url, ver = fetch_qq_download_url()
-                print(f"  版本: {ver}")
-                print(f"  地址: {url}")
-                download_file(url, qq_installer)
-            except Exception as dl_exc:
-                print(f"  自动下载受限 ({dl_exc})")
-                qq_installer = prompt_manual_qq_installer()
+            # 2. 未安装 QQ 时，查找本地安装包或引导下载
+            local_qq = find_local_qq_installer()
+            qq_installer = TMP_DIR / "QQ.exe"
+            if local_qq:
+                print(f"\n[1/4] 检测到本地已有 QQ 安装包，直接复用: {local_qq}")
+                qq_installer = local_qq
+            else:
+                print("\n[1/4] 未检测到本机已安装 QQ，正在尝试从腾讯官方接口拉取...")
+                try:
+                    url, ver = fetch_qq_download_url()
+                    print(f"  版本: {ver}")
+                    print(f"  地址: {url}")
+                    download_file(url, qq_installer)
+                except Exception as dl_exc:
+                    print(f"  自动下载受限 ({dl_exc})")
+                    qq_installer = prompt_manual_qq_installer()
 
-        # 2. 拆分 QQ.exe 内嵌的 .7z 数据块
-        print("\n[2/5] 正在解包腾讯 QQ 安装包（可能需要 10~30 秒）...")
-        parts_dir = TMP_DIR / "parts"
-        parts_dir.mkdir(parents=True, exist_ok=True)
-        run_7z(["x", str(qq_installer), "-t#", f"-o{parts_dir}", "-y"])
+            print("\n[2/4] 正在解包腾讯 QQ 安装包到独立目录（可能需要 10~30 秒）...")
+            parts_dir = TMP_DIR / "parts"
+            parts_dir.mkdir(parents=True, exist_ok=True)
+            run_7z(["x", str(qq_installer), "-t#", f"-o{parts_dir}", "-y"])
 
-        sevenz_files = sorted(parts_dir.glob("*.7z"), key=lambda p: p.stat().st_size, reverse=True)
-        if not sevenz_files:
-            raise RuntimeError("未能从 QQ.exe 中提取出内嵌的 .7z 数据包")
-        qq_payload = sevenz_files[0]
-        print(f"  提取核心数据块: {qq_payload.name} ({qq_payload.stat().st_size / (1024*1024):.1f} MB)")
+            sevenz_files = sorted(parts_dir.glob("*.7z"), key=lambda p: p.stat().st_size, reverse=True)
+            if not sevenz_files:
+                raise RuntimeError("未能从 QQ.exe 中提取出内嵌的 .7z 数据包")
+            qq_payload = sevenz_files[0]
+            print(f"  提取核心数据块: {qq_payload.name} ({qq_payload.stat().st_size / (1024*1024):.1f} MB)")
 
-        # 3. 解压 QQ 本体到项目根目录/NapCat
-        print(f"\n[3/5] 正在释放 QQ 运行时到 {TARGET_DIR} ...")
-        TARGET_DIR.mkdir(parents=True, exist_ok=True)
-        run_7z(["x", str(qq_payload), f"-o{TARGET_DIR}", "-y"])
+            TARGET_DIR.mkdir(parents=True, exist_ok=True)
+            run_7z(["x", str(qq_payload), f"-o{TARGET_DIR}", "-y"])
 
-        # 4. 解压 NapCat.Shell.zip 并注入入口
-        print("\n[4/5] 正在注入内置 NapCat.Shell.zip 与引导程序...")
+        # 3. 解压 NapCat.Shell.zip 并注入入口
+        print("\n[3/4] 正在注入内置 NapCat.Shell.zip 与引导程序...")
         app_dir = find_app_dir(TARGET_DIR)
         napcat_dir = app_dir / "napcat"
         if napcat_dir.exists():
@@ -252,8 +375,8 @@ def main():
 
         (TARGET_DIR / "config").mkdir(parents=True, exist_ok=True)
 
-        # 5. 清理临时文件
-        print("\n[5/5] 正在清理临时下载文件...")
+        # 4. 清理临时文件
+        print("\n[4/4] 正在清理临时文件...")
         shutil.rmtree(TMP_DIR, ignore_errors=True)
 
         print("\n" + "=" * 58)
