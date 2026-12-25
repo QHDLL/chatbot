@@ -6,6 +6,7 @@ NapCat Shell 无侵入式全自动安装器（新版内存 Hook 模式）
 - 优先直接挂接本机已安装的 QQ (免下载、免复制 1.2GB、零改动原 QQ)；未安装 QQ 时支持自动解包安装
 """
 
+import hashlib
 import json
 import os
 import re
@@ -35,6 +36,35 @@ NAPCAT_ZIP = SETUP_DIR / "NapCat.Shell.zip"
 
 # 当前内置 NapCat.Shell.zip 经验证稳定兼容的最高 QQ 版本号 (9.9.33)
 MAX_COMPATIBLE_QQ_VERSION = (9, 9, 33)
+BUNDLED_QQ_PART_PATTERN = "qq_9.9.33.part*"
+BUNDLED_QQ_SHA256 = "b25c0d3ce9df764074a9118d0ded927e1b2d7ebf60e306112e8df18a040ec492"
+
+
+def reassemble_bundled_qq(dest_exe: Path) -> Optional[Path]:
+    """合并仓库内置的 qq_9.9.33.part* 分卷并校验 SHA-256"""
+    parts = sorted(SETUP_DIR.glob(BUNDLED_QQ_PART_PATTERN))
+    if not parts:
+        return None
+
+    print(f"  检测到仓库内置离线 QQ 9.9.33 分卷 ({len(parts)} 个)，正在合并...")
+    hasher = hashlib.sha256()
+    with open(dest_exe, "wb") as out_f:
+        for p in parts:
+            with open(p, "rb") as in_f:
+                while True:
+                    buf = in_f.read(4 * 1024 * 1024)
+                    if not buf:
+                        break
+                    out_f.write(buf)
+                    hasher.update(buf)
+
+    digest = hasher.hexdigest()
+    if digest != BUNDLED_QQ_SHA256:
+        raise RuntimeError(
+            f"内置分卷合并校验失败 (SHA-256 不匹配: {digest[:16]}...)，请执行 git pull 重新拉取仓库文件。"
+        )
+    print("  分卷合并与 SHA-256 完整性校验通过！")
+    return dest_exe
 
 
 def parse_qq_version(ver_str: str) -> Optional[tuple]:
@@ -307,9 +337,11 @@ def main():
         (TARGET_DIR / "config").mkdir(parents=True, exist_ok=True)
 
         # 2. 定位兼容版 QQ.exe：
-        #    优先 1: napcat_setup/QQ.exe (本地放置的兼容版 9.9.33 安装包，解包为完全独立的 qq_runtime)
-        #    优先 2: 本机已安装且版本 <= 9.9.33 的 QQ（不修改磁盘文件）
-        #    优先 3: 若本机 QQ 版本 >= 9.9.34（如 9.9.37+），跳过并引导拖入兼容版安装包
+        #    优先 1: 仓库内置的 qq_9.9.33.part* 离线分卷（零下载、100% 兼容、与本机 QQ 彻底隔离）
+        #    优先 2: napcat_setup/QQ.exe 本地放置的兼容版安装包
+        #    优先 3: 本机已安装且版本 <= 9.9.33 的 QQ
+        #    优先 4: 引导拖入兼容版安装包
+        bundled_parts = sorted(SETUP_DIR.glob(BUNDLED_QQ_PART_PATTERN))
         local_setup_qq = SETUP_DIR / "QQ.exe"
         if not local_setup_qq.is_file():
             setup_candidates = [
@@ -321,7 +353,14 @@ def main():
         installed_qq = find_installed_qq()
         installed_ver = get_qq_version_str(installed_qq) if installed_qq else ""
 
-        if local_setup_qq and local_setup_qq.is_file():
+        if bundled_parts:
+            print("\n[2/3] 正在使用仓库内置 QQ 9.9.33-52230 离线包组装独立运行时（零下载、不影响本机日常 QQ）...")
+            if not SEVEN_ZIP.exists():
+                raise RuntimeError(f"缺少解包工具: {SEVEN_ZIP}")
+            merged_qq = reassemble_bundled_qq(TMP_DIR / "QQ.exe")
+            qq_exe = extract_qq_installer(merged_qq, QQ_RUNTIME_DIR)
+            qq_dir = QQ_RUNTIME_DIR
+        elif local_setup_qq and local_setup_qq.is_file():
             print(f"\n[2/3] 检测到本地兼容版安装包: {local_setup_qq}")
             print("  正在无损解包为独立 QQ 运行时（不与本机日常 QQ 冲突）...")
             if not SEVEN_ZIP.exists():

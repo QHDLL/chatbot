@@ -50,9 +50,9 @@ e:/chatbot/
 | **Ollama + `bge-m3`** | 可选 | 开启双擎语义向量记忆；未安装时自动无缝降级为关键词半衰期记忆 |
 
 ### 2. 一键安装并配置 NapCat（解锁 QQ 完整功能）
-仓库已内置纯净版 `napcat_setup/`（不含 QQ 大文件与任何个人隐私）：
-1. **自动安装**：在新电脑上双击根目录 [`安装NapCat.bat`](file:///e:/chatbot/安装NapCat.bat)，脚本会自动从腾讯官网下载最新 64 位 NTQQ 安装包并与内置 `NapCat.Shell.zip` 组装到项目目录 `NapCat/`（该目录已被 `.gitignore` 忽略，不会上传）。
-2. **扫码与开启 WebSocket**：安装完成后双击 [`一键启动.bat`](file:///e:/chatbot/一键启动.bat) 会自动拉起 NapCat，在弹出的窗口中用 **QQ 小号**扫码登录，并开启 **OneBot v11 正向 WebSocket**（默认 `ws://localhost:3001`）。
+仓库已内置全离线 `napcat_setup/`（包含 NapCat 核心与兼容版 QQ 9.9.33-52230 分卷安装包，不含任何个人隐私）：
+1. **一键离线安装**：在新电脑上双击根目录 [`安装NapCat.bat`](file:///e:/chatbot/安装NapCat.bat)，脚本会自动合并分卷、校验 SHA-256 并无损解包组装到项目目录 `NapCat/`（独立运行时，不影响电脑日常 QQ，且 `NapCat/` 已被 `.gitignore` 忽略）。
+2. **扫码与开启 WebSocket**：安装完成后双击 [`一键启动.bat`](file:///e:/chatbot/一键启动.bat) 会自动拉起 NapCat，在弹出的窗口中用 **QQ 小号**扫码登录，并打开 NapCat WebUI（默认 `http://127.0.0.1:6099/webui`）添加一个 **OneBot v11 正向 WebSocket 服务**（端口 `3001`）。
 3. **已有 NapCat 的电脑**：若本机已有现成 NapCat，无需重复安装，可将其放到 `C/D/E:\NapCat` 或复制 [`.env.local.example`](file:///e:/chatbot/.env.local.example) 为 `.env.local` 填写 `NAPCAT_BAT=你的路径\napcat.bat`。
 
 ### 3. 可选：配置本地 Ollama 双擎记忆
