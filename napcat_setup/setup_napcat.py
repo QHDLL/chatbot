@@ -6,13 +6,16 @@ NapCat Shell 全自动离线组装安装器（仅从腾讯官方拉取 QQ 本体
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import urllib.request
+import webbrowser
 import zipfile
 from pathlib import Path
+from typing import Optional
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -107,6 +110,59 @@ def find_app_dir(base_dir: Path) -> Path:
     raise RuntimeError(f"解压后的目录 {base_dir} 中未找到 versions/*/resources/app")
 
 
+def find_local_qq_installer() -> Optional[Path]:
+    """在 napcat_setup 目录或系统下载目录查找已有的 QQ 安装包"""
+    # 1. napcat_setup/QQ.exe 或 QQ*.exe
+    direct = SETUP_DIR / "QQ.exe"
+    if direct.is_file():
+        return direct
+    for p in sorted(SETUP_DIR.glob("QQ*.exe"), key=lambda x: x.stat().st_mtime, reverse=True):
+        if p.stat().st_size > 50 * 1024 * 1024:
+            return p
+    return None
+
+
+def prompt_manual_qq_installer() -> Path:
+    """当腾讯 CDN 403 拦截直链下载时，引导用户通过官网下载并自动定位或拖入"""
+    print("\n[提示] 腾讯下载节点已开启防盗链校验（HTTP 403），脚本无法直接拉取安装包。")
+    print("请通过浏览器从腾讯 QQ 官网下载 Windows 64 位最新版 QQ 安装包：")
+    print("  https://im.qq.com/pcqq/")
+    ans = input("\n是否现在用浏览器打开 QQ 官网下载页？(Y/n): ").strip().lower()
+    if ans != "n":
+        try:
+            webbrowser.open("https://im.qq.com/pcqq/")
+        except Exception:
+            pass
+
+    downloads_dir = Path(os.path.expanduser("~")) / "Downloads"
+    while True:
+        print("\n下载完成后，你可以：")
+        print("  - 直接把下载好的 QQ_xxx_x64.exe 拖入本窗口并按回车；")
+        print("  - 或直接按回车，自动扫描系统“下载”文件夹中最新的 QQ 安装包。")
+        user_in = input("请输入安装包路径（或直接回车自动查找）: ").strip().strip('"').strip("'")
+        if user_in:
+            candidate = Path(user_in)
+            if candidate.is_file():
+                return candidate
+            print(f"[错误] 文件不存在: {candidate}")
+            continue
+
+        # 自动扫描 napcat_setup 与 Downloads
+        found = find_local_qq_installer()
+        if found:
+            return found
+        if downloads_dir.is_dir():
+            dl_candidates = [
+                p for p in downloads_dir.glob("QQ*.exe")
+                if p.is_file() and p.stat().st_size > 50 * 1024 * 1024
+            ]
+            if dl_candidates:
+                latest = max(dl_candidates, key=lambda x: x.stat().st_mtime)
+                print(f"  已自动找到下载目录中的安装包: {latest}")
+                return latest
+        print("[提示] 暂未在下载目录找到 QQ*.exe，请确认浏览器已下载完成，或直接将文件拖入窗口。")
+
+
 def main():
     print("=" * 58)
     print("   NapCat Shell 自动安装器 (腾讯官方 QQ + 内置 NapCat)")
@@ -129,17 +185,21 @@ def main():
 
     try:
         # 1. 获取或下载 QQ.exe
-        local_qq = SETUP_DIR / "QQ.exe"
+        local_qq = find_local_qq_installer()
         qq_installer = TMP_DIR / "QQ.exe"
-        if local_qq.is_file():
-            print(f"\n[1/5] 检测到本地已放置 QQ.exe，直接复用: {local_qq}")
+        if local_qq:
+            print(f"\n[1/5] 检测到本地已放置 QQ 安装包，直接复用: {local_qq}")
             qq_installer = local_qq
         else:
-            print("\n[1/5] 正在向腾讯官方接口查询最新 64 位 NTQQ 下载地址...")
-            url, ver = fetch_qq_download_url()
-            print(f"  版本: {ver}")
-            print(f"  地址: {url}")
-            download_file(url, qq_installer)
+            print("\n[1/5] 正在尝试从腾讯官方接口拉取最新 64 位 NTQQ...")
+            try:
+                url, ver = fetch_qq_download_url()
+                print(f"  版本: {ver}")
+                print(f"  地址: {url}")
+                download_file(url, qq_installer)
+            except Exception as dl_exc:
+                print(f"  自动下载受限 ({dl_exc})")
+                qq_installer = prompt_manual_qq_installer()
 
         # 2. 拆分 QQ.exe 内嵌的 .7z 数据块
         print("\n[2/5] 正在解包腾讯 QQ 安装包（可能需要 10~30 秒）...")
