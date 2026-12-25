@@ -33,10 +33,34 @@ TMP_DIR = SETUP_DIR / "_tmp"
 SEVEN_ZIP = SETUP_DIR / "7z.exe"
 NAPCAT_ZIP = SETUP_DIR / "NapCat.Shell.zip"
 
-TENCENT_CONFIG_URLS = [
-    "https://cdn-go.cn/qq-web/im.qq.com_new/latest/rainbow/windowsConfig.js",
-    "https://cdn-go.cn/qq-web/im.qq.com_new/latest/rainbow/windowsDownloadUrl.js",
-]
+# 当前内置 NapCat.Shell.zip 经验证稳定兼容的最高 QQ 版本号 (9.9.33)
+MAX_COMPATIBLE_QQ_VERSION = (9, 9, 33)
+
+
+def parse_qq_version(ver_str: str) -> Optional[tuple]:
+    """将 '9.9.37-54395' 解析为 (9, 9, 37)"""
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)", str(ver_str or ""))
+    if not m:
+        return None
+    return tuple(int(x) for x in m.groups())
+
+
+def get_qq_version_str(qq_dir: Path) -> str:
+    pkg = find_active_qq_package_json(qq_dir)
+    if not pkg:
+        return ""
+    try:
+        data = json.loads(pkg.read_text(encoding="utf-8", errors="ignore"))
+        return str(data.get("version") or "")
+    except Exception:
+        return ""
+
+
+def is_qq_version_compatible(ver_str: str) -> bool:
+    parsed = parse_qq_version(ver_str)
+    if not parsed:
+        return False
+    return parsed <= MAX_COMPATIBLE_QQ_VERSION
 
 
 def find_installed_qq() -> Optional[Path]:
@@ -179,60 +203,15 @@ def find_local_qq_installer() -> Optional[Path]:
     return None
 
 
-def fetch_qq_download_url() -> tuple[str, str]:
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-    for url in TENCENT_CONFIG_URLS:
-        try:
-            req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                text = resp.read().decode("utf-8", errors="ignore")
-            m_url = re.search(r'"ntDownloadX64Url"\s*:\s*"([^"]+)"', text)
-            m_ver = re.search(r'"(?:ntVersion|version)"\s*:\s*"([^"]+)"', text)
-            if m_url:
-                return m_url.group(1), (m_ver.group(1) if m_ver else "latest")
-        except Exception as exc:
-            print(f"[警告] 查询腾讯接口失败 ({url}): {exc}")
-    raise RuntimeError("无法获取腾讯 QQ 下载链接")
-
-
-def download_file(url: str, dest: Path):
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        total = int(resp.headers.get("Content-Length") or 0)
-        downloaded = 0
-        with open(dest, "wb") as f:
-            while True:
-                chunk = resp.read(1024 * 256)
-                if not chunk:
-                    break
-                f.write(chunk)
-                downloaded += len(chunk)
-                if total > 0:
-                    pct = downloaded * 100.0 / total
-                    print(
-                        f"\r  下载进度: {pct:5.1f}% ({downloaded / 1048576:.1f} / {total / 1048576:.1f} MB)",
-                        end="",
-                        flush=True,
-                    )
-        print()
-
-
 def prompt_manual_qq_installer() -> Path:
-    print("\n[提示] 腾讯下载节点已开启防盗链校验（HTTP 403），脚本无法直接拉取安装包。")
-    print("请通过浏览器从腾讯 QQ 官网下载 Windows 64 位最新版 QQ 安装包：")
-    print("  https://im.qq.com/pcqq/")
-    ans = input("\n是否现在用浏览器打开 QQ 官网下载页？(Y/n): ").strip().lower()
-    if ans != "n":
-        try:
-            webbrowser.open("https://im.qq.com/pcqq/")
-        except Exception:
-            pass
+    print("\n[提示] 需要提供兼容版本的 Windows 64 位 QQ 安装包（推荐 9.9.33-52230 及以下版本）。")
+    print("       注：新版 QQ 9.9.37+ 已封堵当前内置 NapCat 的注入校验，请勿使用 9.9.37+ 安装包。")
 
     downloads_dir = Path(os.path.expanduser("~")) / "Downloads"
     while True:
-        print("\n下载完成后，你可以：")
-        print("  - 直接把下载好的 QQ_xxx_x64.exe 拖入本窗口并按回车；")
-        print("  - 或直接按回车，自动扫描系统“下载”文件夹中最新的 QQ 安装包。")
+        print("\n你可以：")
+        print("  - 直接把兼容版 QQ 安装包（如 QQ.exe / QQ_9.9.33_x64.exe）拖入本窗口并按回车；")
+        print(f"  - 或将其放入 {SETUP_DIR}\\QQ.exe 后直接按回车。")
         user_in = input("请输入安装包路径（或直接回车自动查找）: ").strip().strip('"').strip("'")
         if user_in:
             candidate = Path(user_in)
@@ -252,7 +231,7 @@ def prompt_manual_qq_installer() -> Path:
                 latest = max(dl_candidates, key=lambda x: x.stat().st_mtime)
                 print(f"  已自动找到下载目录中的安装包: {latest}")
                 return latest
-        print("[提示] 暂未在下载目录找到 QQ*.exe，请确认浏览器已下载完成，或直接将文件拖入窗口。")
+        print("[提示] 未找到 QQ*.exe，请将兼容版 QQ 安装包直接拖入本窗口后按回车。")
 
 
 def run_7z(args: list[str]):
@@ -327,31 +306,42 @@ def main():
             zf.extractall(TARGET_DIR)
         (TARGET_DIR / "config").mkdir(parents=True, exist_ok=True)
 
-        # 2. 定位 QQ.exe（优先直接挂接本机已安装 QQ，不修改磁盘上任何 QQ 文件）
+        # 2. 定位兼容版 QQ.exe：
+        #    优先 1: napcat_setup/QQ.exe (本地放置的兼容版 9.9.33 安装包，解包为完全独立的 qq_runtime)
+        #    优先 2: 本机已安装且版本 <= 9.9.33 的 QQ（不修改磁盘文件）
+        #    优先 3: 若本机 QQ 版本 >= 9.9.34（如 9.9.37+），跳过并引导拖入兼容版安装包
+        local_setup_qq = SETUP_DIR / "QQ.exe"
+        if not local_setup_qq.is_file():
+            setup_candidates = [
+                p for p in SETUP_DIR.glob("QQ*.exe")
+                if p.is_file() and p.stat().st_size > 50 * 1024 * 1024
+            ]
+            local_setup_qq = max(setup_candidates, key=lambda x: x.stat().st_mtime) if setup_candidates else None
+
         installed_qq = find_installed_qq()
-        if installed_qq:
-            qq_dir = installed_qq
-            qq_exe = installed_qq / "QQ.exe"
-            print(f"\n[2/3] 检测到本机已安装 QQ，将采用无侵入内存 Hook 直接挂接:")
-            print(f"  QQ 路径: {qq_exe}")
-            print("  (零修改原 QQ 文件，不影响日常主号使用)")
-        else:
-            print("\n[2/3] 未检测到本机已安装 QQ，准备从安装包解包独立 QQ 运行时...")
+        installed_ver = get_qq_version_str(installed_qq) if installed_qq else ""
+
+        if local_setup_qq and local_setup_qq.is_file():
+            print(f"\n[2/3] 检测到本地兼容版安装包: {local_setup_qq}")
+            print("  正在无损解包为独立 QQ 运行时（不与本机日常 QQ 冲突）...")
             if not SEVEN_ZIP.exists():
                 raise RuntimeError(f"缺少解包工具: {SEVEN_ZIP}")
-            local_qq = find_local_qq_installer()
-            qq_installer = TMP_DIR / "QQ.exe"
-            if local_qq:
-                print(f"  复用本地安装包: {local_qq}")
-                qq_installer = local_qq
+            qq_exe = extract_qq_installer(local_setup_qq, QQ_RUNTIME_DIR)
+            qq_dir = QQ_RUNTIME_DIR
+        elif installed_qq and is_qq_version_compatible(installed_ver):
+            qq_dir = installed_qq
+            qq_exe = installed_qq / "QQ.exe"
+            print(f"\n[2/3] 检测到本机已安装兼容版 QQ ({installed_ver})，采用无侵入内存 Hook 挂接:")
+            print(f"  QQ 路径: {qq_exe}")
+        else:
+            if installed_qq:
+                print(f"\n[2/3] 检测到本机 QQ ({installed_qq}) 版本为 {installed_ver}，高于当前 NapCat 兼容上限 (9.9.33)。")
+                print("  为避免触发 QQ 9.9.37+ 签名校验弹窗，将跳过本机 QQ，改用独立兼容版运行时。")
             else:
-                try:
-                    url, ver = fetch_qq_download_url()
-                    print(f"  正在下载 QQ {ver}: {url}")
-                    download_file(url, qq_installer)
-                except Exception as dl_exc:
-                    print(f"  自动下载受限 ({dl_exc})")
-                    qq_installer = prompt_manual_qq_installer()
+                print("\n[2/3] 未检测到本机已安装兼容版 QQ，需要解包独立 QQ 运行时。")
+            if not SEVEN_ZIP.exists():
+                raise RuntimeError(f"缺少解包工具: {SEVEN_ZIP}")
+            qq_installer = prompt_manual_qq_installer()
             qq_exe = extract_qq_installer(qq_installer, QQ_RUNTIME_DIR)
             qq_dir = QQ_RUNTIME_DIR
 
