@@ -1,0 +1,23 @@
+# 第三方项目
+endfield_research_kit/
+Endfield-MCP/
+
+# 敏感配置、密钥与运行数据（严禁上传）
+v1/data/config.json
+v1/data/master.lock
+v1/data/*.db
+v1/data/*.db-wal
+v1/data/*.db-shm
+v1/data/uploads/
+
+# Python 缓存与虚拟环境
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# IDE 与系统文件
+.vscode/
+.DS_Store
+Thumbs.db

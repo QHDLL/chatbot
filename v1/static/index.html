@@ -1,0 +1,1949 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>角色工坊 · Character Studio</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="/api/plugin/page/bridge-sdk.js"></script>
+</head>
+<body class="studio-body">
+  <!-- 顶栏导航与状态徽章 -->
+  <header class="studio-header">
+    <div class="header-left">
+      <div class="logo-area">
+        <div class="logo-icon-wrap">🎭</div>
+        <div class="logo-text">
+          <h1>角色工坊 <span class="logo-sub">Character Studio</span></h1>
+          <p class="tagline">双擎认知记忆 · 七维情绪阻尼 · 零Token主动搭讪</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="header-center">
+      <!-- NapCat QQ 连接状态徽章 (一目了然) -->
+      <div class="probe-badge" id="napcat-probe-badge" title="点击重新检查 NapCat (OneBot v11) 连接状态" style="cursor:pointer;">
+        <span class="badge-dot dot-yellow" id="napcat-badge-dot"></span>
+        <span class="badge-title">NapCat (QQ端)</span>
+        <span class="badge-status" id="napcat-badge-text">检测中...</span>
+      </div>
+      <!-- Ollama 向量认知探针徽章 -->
+      <div class="probe-badge" id="ollama-probe-badge" title="点击重新探测本地 Ollama 记忆向量状态" style="margin-left: 10px; cursor:pointer;">
+        <span class="badge-dot dot-yellow" id="ollama-badge-dot"></span>
+        <span class="badge-title">Ollama 记忆向量</span>
+        <span class="badge-status" id="ollama-badge-text">探测中...</span>
+      </div>
+    </div>
+
+    <div class="header-right">
+      <div class="char-picker-wrap">
+        <label for="active-char-select">当前编辑角色：</label>
+        <select id="active-char-select" class="studio-select"></select>
+      </div>
+      <button class="btn btn-secondary" id="btn-import-card">
+        <span class="icon">📥</span> 导入酒馆卡
+      </button>
+      <button class="btn btn-primary" id="btn-create-char">
+        <span class="icon">✨</span> 新建角色
+      </button>
+      <button class="btn btn-accent" id="btn-open-playground">
+        <span class="icon">🧪</span> 在线试机房
+      </button>
+    </div>
+  </header>
+
+  <!-- 主体工作区容器 -->
+  <main class="studio-container">
+    <!-- 侧边主导航 Tab -->
+    <nav class="studio-nav">
+      <button class="nav-tab active" data-tab="tab-characters">
+        <span class="tab-icon">👥</span>
+        <span class="tab-label">角色档案墙</span>
+        <span class="tab-count" id="count-chars">1</span>
+      </button>
+      <button class="nav-tab" data-tab="tab-persona">
+        <span class="tab-icon">👤</span>
+        <span class="tab-label">人设与性格滑块</span>
+      </button>
+      <button class="nav-tab" data-tab="tab-dispatch">
+        <span class="tab-icon">⚡</span>
+        <span class="tab-label">触发与连发配置</span>
+      </button>
+      <button class="nav-tab" data-tab="tab-lines">
+        <span class="tab-icon">💬</span>
+        <span class="tab-label">台词语料库</span>
+        <span class="tab-count" id="count-lines">8</span>
+      </button>
+      <button class="nav-tab" data-tab="tab-emojis">
+        <span class="tab-icon">🖼️</span>
+        <span class="tab-label">表情包资产</span>
+        <span class="tab-count" id="count-emojis">0</span>
+      </button>
+      <button class="nav-tab" data-tab="tab-memories">
+        <span class="tab-icon">🧠</span>
+        <span class="tab-label">双擎认知记忆</span>
+        <span class="tab-count highlight" id="count-memories">0</span>
+      </button>
+      <button class="nav-tab" data-tab="tab-mood">
+        <span class="tab-icon">💓</span>
+        <span class="tab-label">七维情绪与四道闸</span>
+      </button>
+      <button class="nav-tab" data-tab="tab-proactive">
+        <span class="tab-icon">🎲</span>
+        <span class="tab-label">主动搭讪与节律</span>
+      </button>
+      <button class="nav-tab" data-tab="tab-bindings">
+        <span class="tab-icon">🌐</span>
+        <span class="tab-label">群聊专属分配</span>
+        <span class="tab-count" id="count-bindings">0</span>
+      </button>
+      <button class="nav-tab" data-tab="tab-playground">
+        <span class="tab-icon">🧪</span>
+        <span class="tab-label">试机房沙盒</span>
+      </button>
+      <button class="nav-tab" data-tab="tab-security">
+        <span class="tab-icon">🛡️</span>
+        <span class="tab-label">权限与名单中心</span>
+      </button>
+      <button class="nav-tab" data-tab="tab-cheatsheet">
+        <span class="tab-icon">📖</span>
+        <span class="tab-label">快捷指令秘籍</span>
+      </button>
+    </nav>
+
+    <!-- 核心视图展示区 -->
+    <section class="studio-content">
+
+      <!-- Tab 1: 角色卡片墙 -->
+      <div class="tab-pane active" id="tab-characters">
+        <div class="pane-header">
+          <div>
+            <h2>角色档案墙</h2>
+            <p class="subtitle">管理所有已配置的人格化角色，可一键切换全局默认角色或为特定群聊分配专属分流。</p>
+          </div>
+          <button class="btn btn-primary" id="btn-add-char-wall">+ 创建新角色</button>
+        </div>
+        <div class="character-grid" id="char-grid">
+          <!-- 动态渲染角色卡片 -->
+        </div>
+      </div>
+
+      <!-- Tab 2: 人设与性格滑块 -->
+      <div class="tab-pane" id="tab-persona">
+        <div class="pane-header">
+          <div>
+            <h2>人设细节与性格滑块</h2>
+            <p class="subtitle">100% 可视化调试，通过直观滑块调节傲娇度、活泼度与毒舌度，定义称谓与严禁词。</p>
+          </div>
+          <div class="btn-group">
+            <button class="btn btn-secondary" id="btn-goto-dispatch">⚡ 触发与连发配置</button>
+            <button class="btn btn-success" id="btn-save-persona">💾 保存当前角色配置</button>
+          </div>
+        </div>
+
+        <!-- 🤖 大语言模型与任务调用配置 (支持为该角色独立更换模型、云端/本地切换、优雅降级与多模态直传) -->
+        <div class="card form-card mb-4" style="border: 1px solid rgba(59, 130, 246, 0.4); background: rgba(59, 130, 246, 0.03);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:10px;">
+            <div>
+              <h3 class="card-title" style="margin:0; display:flex; align-items:center; gap:8px;">
+                <span>🤖</span> 当前角色语言模型与调用配置 (LLM Model & Fallback)
+              </h3>
+              <p class="field-hint" style="margin:4px 0 0 0;">
+                为当前角色独立指定驱动大模型。支持云端 OpenAI / DeepSeek / 硅基流动兼容 API 或本地 Ollama 模型，支持配置优雅降级与原生多模态直接传入。
+              </p>
+            </div>
+            <div class="btn-group">
+              <button type="button" class="btn btn-secondary" id="btn-test-char-model">⚡ 立即测试连通性</button>
+            </div>
+          </div>
+
+          <!-- ⚡ 连通性测试实时展开看板 (点击测试后立即展开直观呈现反馈) -->
+          <div id="box-model-test-result" style="display:none; margin-bottom: 14px; border-radius: 8px; padding: 14px 18px; transition: all 0.25s ease;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 8px;">
+              <div id="model-test-status-badge" style="font-weight: 700; font-size: 14px; display:flex; align-items:center; gap: 8px;">
+              </div>
+              <div id="model-test-latency" style="font-size: 13px; font-weight: 600;">
+              </div>
+            </div>
+            <div id="model-test-content" style="font-size: 13.5px; line-height: 1.6; border-radius: 6px; padding: 10px 14px; background: rgba(0,0,0,0.35); word-break: break-all;">
+            </div>
+          </div>
+
+          <!-- 模型运行环境选择：云端 API vs 纯本地模型 -->
+          <div class="form-row" style="background: rgba(0,0,0,0.25); padding: 10px 14px; border-radius: 8px; margin-bottom: 12px; align-items: center;">
+            <div style="font-weight:600; color:var(--text-primary); margin-right:16px;">模型运行环境：</div>
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin-right:24px; color:var(--text-primary);">
+              <input type="radio" name="char_llm_provider" value="cloud" id="radio-provider-cloud" checked>
+              <span>☁️ 云端大模型 (OpenAI 兼容 API / DeepSeek / 硅基流动等)</span>
+            </label>
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--text-primary);">
+              <input type="radio" name="char_llm_provider" value="local" id="radio-provider-local">
+              <span>💻 本地模型 (纯本地 Ollama 运行 · 0费用离线)</span>
+            </label>
+          </div>
+
+          <!-- 云端 API 配置区 -->
+          <div id="section-char-cloud-config">
+            <div class="form-row">
+              <div class="form-group flex-2">
+                <label>API 接口地址 (Base URL) <span class="required">*</span></label>
+                <input type="text" id="input-char-api-url" class="studio-input" placeholder="https://api.deepseek.com">
+                <div style="display:flex; gap:8px; margin-top:6px; align-items:center;">
+                  <span style="font-size:12px; color:var(--text-secondary);">快捷填入：</span>
+                  <button type="button" class="btn btn-secondary" id="btn-fill-deepseek" style="padding:2px 8px; font-size:11px;">DeepSeek官方</button>
+                  <button type="button" class="btn btn-secondary" id="btn-fill-siliconflow" style="padding:2px 8px; font-size:11px;">硅基流动</button>
+                  <button type="button" class="btn btn-secondary" id="btn-fill-openai" style="padding:2px 8px; font-size:11px;">OpenAI</button>
+                </div>
+              </div>
+              <div class="form-group flex-2">
+                <label>API Key 密钥</label>
+                <div style="position:relative;">
+                  <input type="password" id="input-char-api-key" class="studio-input" placeholder="sk-..." autocomplete="off">
+                  <button type="button" id="btn-toggle-key-vis" style="position:absolute; right:10px; top:50%; transform:translateY(-50%); background:none; border:none; color:var(--text-secondary); cursor:pointer;" title="显示/隐藏密钥">👁️</button>
+                </div>
+                <p class="field-hint">若为空将自动使用系统全局配置的 API Key</p>
+              </div>
+              <div class="form-group flex-1">
+                <label>模型名称 (Model) <span class="required">*</span></label>
+                <input type="text" id="input-char-model-name" class="studio-input" placeholder="deepseek-chat">
+              </div>
+            </div>
+
+            <div class="form-row mt-2" style="align-items:flex-end;">
+              <div class="form-group flex-1">
+                <label>采样温度 (Temperature)</label>
+                <input type="number" step="0.1" min="0" max="2" id="input-char-temperature" class="studio-input" value="0.7">
+              </div>
+              <div class="form-group flex-1">
+                <label>最大回复长度 (Max Tokens)</label>
+                <input type="number" id="input-char-max-tokens" class="studio-input" value="2000">
+              </div>
+              <div class="form-group flex-2" style="padding-bottom:10px;">
+                <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:13px; font-weight:600; color:var(--accent-cyan);">
+                  <input type="checkbox" id="input-char-is-multimodal">
+                  <span>🌟 该模型为多模态模型 (支持直接接收并理解图片/表情包)</span>
+                </label>
+                <p class="field-hint" style="margin-top:4px;">开启后，QQ群与私聊收到的图片将直接打包传入大模型，无需外部识图转换。</p>
+              </div>
+            </div>
+
+            <!-- 🛡️ 优雅降级策略配置区 (仅在云端模式有效，选本地模型时隐藏/取消) -->
+            <div id="section-char-fallback-wrapper" class="mt-3" style="background:rgba(245, 158, 11, 0.05); border: 1px dashed rgba(245, 158, 11, 0.4); border-radius: 8px; padding: 12px 16px;">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:600; color:var(--accent-amber); margin:0;">
+                  <input type="checkbox" id="input-char-fallback-enabled" checked>
+                  <span>🛡️ 开启云端调用失败本地优雅降级 (网络中断或接口欠费时，自动无缝切换本地 Ollama 模型回应)</span>
+                </label>
+              </div>
+              <div id="section-char-fallback-details" class="form-row mt-2" style="align-items:flex-end;">
+                <div class="form-group flex-2">
+                  <label>本地 Ollama 降级服务地址</label>
+                  <input type="text" id="input-char-fallback-host" class="studio-input" value="http://localhost:11434" placeholder="http://localhost:11434">
+                </div>
+                <div class="form-group flex-2">
+                  <label>本地降级模型名称</label>
+                  <input type="text" list="datalist-fallback-models" id="input-char-fallback-model" class="studio-input" value="deepseek-r1:8b" placeholder="如 deepseek-r1:8b / qwen2.5:7b">
+                  <datalist id="datalist-fallback-models"></datalist>
+                </div>
+                <div class="form-group flex-2" style="padding-bottom:10px;">
+                  <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:13px; color:var(--text-primary);">
+                    <input type="checkbox" id="input-char-fallback-multimodal">
+                    <span>🌟 降级本地模型为多模态 (如 qwen2.5-vl 等)</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 本地 Ollama 纯离线配置区 (选纯本地时显示) -->
+          <div id="section-char-local-config" style="display:none;">
+            <div class="form-row" style="align-items:flex-end;">
+              <div class="form-group flex-2">
+                <label>本地 Ollama 服务地址 <span class="required">*</span></label>
+                <input type="text" id="input-char-local-host" class="studio-input" value="http://localhost:11434" placeholder="http://localhost:11434">
+              </div>
+              <div class="form-group flex-2">
+                <label>选择已安装的本地模型 <span class="required">*</span></label>
+                <input type="text" list="datalist-fallback-models" id="input-char-local-model" class="studio-input" placeholder="如 deepseek-r1:8b / qwen2.5:7b">
+              </div>
+              <div class="form-group flex-1">
+                <label>采样温度 (Temperature)</label>
+                <input type="number" step="0.1" min="0" max="2" id="input-char-local-temperature" class="studio-input" value="0.7">
+              </div>
+            </div>
+            <div class="form-row mt-2" style="align-items:center;">
+              <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:13px; font-weight:600; color:var(--accent-cyan);">
+                <input type="checkbox" id="input-char-local-multimodal">
+                <span>🌟 该本地模型支持多模态视觉理解 (如 qwen2.5-vl / minicpm-v 等)</span>
+              </label>
+              <span style="font-size:12px; color:var(--text-secondary); margin-left:20px;">
+                💡 当前已选纯本地模型，降级策略已自动取消并关闭。
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-grid-two-cols">
+          <!-- 左栏：基础信息与人设世界观 -->
+          <div class="card form-card">
+            <h3 class="card-title">基本信息与自称口癖</h3>
+            <div class="form-group">
+              <label>角色姓名 <span class="required">*</span></label>
+              <input type="text" id="char-name-input" class="studio-input" placeholder="例如：大肥鱼">
+            </div>
+            <div class="form-group">
+              <label>角色简述 (一句话印象)</label>
+              <input type="text" id="char-desc-input" class="studio-input" placeholder="例如：贪吃傲娇、嘴硬心软的深海摸鱼鱼">
+            </div>
+            <div class="form-row">
+              <div class="form-group flex-1">
+                <label>第一人称自称标签云 (回车添加)</label>
+                <div class="tag-input-container" id="self-names-tags">
+                  <input type="text" class="tag-input" placeholder="如：本鱼, 肥鱼">
+                </div>
+              </div>
+              <div class="form-group flex-1">
+                <label>称呼对方用词 (回车添加)</label>
+                <div class="tag-input-container" id="user-names-tags">
+                  <input type="text" class="tag-input" placeholder="如：人类, 你">
+                </div>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>角色核心世界观与灵魂指令 (System Prompt 骨架)</label>
+              <textarea id="char-persona-input" class="studio-textarea" rows="7" placeholder="设定角色的说话语调、背景设定与行为约束..."></textarea>
+            </div>
+          </div>
+
+          <!-- 右栏：性格能量滑块与约束 -->
+          <div class="card form-card">
+            <h3 class="card-title">性格滑块与表达约束 (大肥鱼精髓)</h3>
+            
+            <div class="slider-group">
+              <div class="slider-header">
+                <span>傲娇度 (反差萌 / 嘴硬心软)</span>
+                <span class="slider-val" id="val-tsundere">75%</span>
+              </div>
+              <input type="range" id="slider-tsundere" min="0" max="100" value="75" class="studio-slider">
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-header">
+                <span>活泼度 (搞怪 / 充满精力)</span>
+                <span class="slider-val" id="val-lively">65%</span>
+              </div>
+              <input type="range" id="slider-lively" min="0" max="100" value="65" class="studio-slider">
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-header">
+                <span>毒舌度 (轻微吐槽 / 嘴下不留情)</span>
+                <span class="slider-val" id="val-sharp">55%</span>
+              </div>
+              <input type="range" id="slider-sharp" min="0" max="100" value="55" class="studio-slider">
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-header">
+                <span>生活感 (美食摸鱼 / 作息抱怨)</span>
+                <span class="slider-val" id="val-life">90%</span>
+              </div>
+              <input type="range" id="slider-life" min="0" max="100" value="90" class="studio-slider">
+            </div>
+
+            <div class="form-group mt-3">
+              <label>单句严格字数上限 (拟人短句断句)</label>
+              <div class="stepper-wrap">
+                <input type="number" id="input-max-sentence-len" class="studio-input" value="25" min="10" max="100">
+                <span class="unit-text">字 / 句 (超过将自动被标点断句连发)</span>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>口头禅标签云 (回车添加)</label>
+              <div class="tag-input-container" id="catchphrases-tags">
+                <input type="text" class="tag-input" placeholder="输入口头禅并回车">
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>AI 味严禁词 (出现立即重试)</label>
+              <div class="tag-input-container" id="forbidden-words-tags">
+                <input type="text" class="tag-input" placeholder="输入严禁词并回车">
+              </div>
+            </div>
+          </div>
+
+          <!-- 核心高亮：👑 主人专属态度与增量人设卡片 -->
+          <div class="card form-card master-persona-card">
+            <div class="master-persona-header">
+              <div class="master-title-wrap">
+                <span class="master-crown">👑</span>
+                <div>
+                  <h3>主人专属态度与增量人设 (Master Special Persona)</h3>
+                  <p>对主人的态度与普通用户截然不同：支持独立爱称、增量灵魂设定与专属个性滑块</p>
+                </div>
+              </div>
+              <label class="switch-label">
+                <span class="switch-toggle">
+                  <input type="checkbox" id="input-enable-master-persona" checked>
+                  <span class="switch-slider"></span>
+                </span>
+                <span>开启主人专属人设</span>
+              </label>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group flex-1">
+                <label>对主人时的专属自称 (回车添加)</label>
+                <div class="tag-input-container" id="master-self-names-tags">
+                  <input type="text" class="tag-input" placeholder="如：咱, 本鱼, 鱼鱼">
+                </div>
+                <p class="field-hint">面对绑定主人时生效的第一人称自称，更加亲昵灵动</p>
+              </div>
+              <div class="form-group flex-1">
+                <label>对主人的专属爱称/称呼 (回车添加)</label>
+                <div class="tag-input-container" id="master-user-names-tags">
+                  <input type="text" class="tag-input" placeholder="如：主人, 笨蛋主人, 老大">
+                </div>
+                <p class="field-hint">直接称呼主人时的口癖，群聊中提及主人时也会尊称「我家主人」</p>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>主人专属增量灵魂指令 (System Prompt 增量需求)</label>
+              <textarea id="char-master-persona-input" class="studio-textarea" rows="4" placeholder="在此输入对主人的差异化人设增量。例如：极度顺从、撒娇、依赖、有求必应、护短，哪怕被骂也只会小声委屈而不会真正生气..."></textarea>
+              <p class="field-hint">当对话者是主人时，此段指令将作为增量羁绊注入到人设中，覆盖或软化普通用户的傲慢设定</p>
+            </div>
+
+            <!-- 主人专属性格滑块 -->
+            <div class="slider-row-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-top: 10px;">
+              <div class="slider-group">
+                <div class="slider-header">
+                  <span>主人专属·傲娇度 (嘴硬心软)</span>
+                  <span class="slider-val" id="val-master-tsundere">25%</span>
+                </div>
+                <input type="range" id="slider-master-tsundere" min="0" max="100" value="25" class="studio-slider">
+              </div>
+
+              <div class="slider-group">
+                <div class="slider-header">
+                  <span>主人专属·活泼度 (撒娇元气)</span>
+                  <span class="slider-val" id="val-master-lively">85%</span>
+                </div>
+                <input type="range" id="slider-master-lively" min="0" max="100" value="85" class="studio-slider">
+              </div>
+
+              <div class="slider-group">
+                <div class="slider-header">
+                  <span>主人专属·毒舌度 (建议调低)</span>
+                  <span class="slider-val" id="val-master-sharp">10%</span>
+                </div>
+                <input type="range" id="slider-master-sharp" min="0" max="100" value="10" class="studio-slider">
+              </div>
+
+              <div class="slider-group">
+                <div class="slider-header">
+                  <span>主人专属·生活感 (撒娇依赖)</span>
+                  <span class="slider-val" id="val-master-life">90%</span>
+                </div>
+                <input type="range" id="slider-master-life" min="0" max="100" value="90" class="studio-slider">
+              </div>
+            </div>
+          </div>
+
+          <!-- 🎨 形象设置（外貌特征认知与视觉立绘档案） -->
+          <div class="card form-card visual-persona-card mt-4" style="border: 1px solid rgba(244, 114, 182, 0.4); background: rgba(244, 114, 182, 0.04);">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:10px;">
+              <div>
+                <h3 class="card-title" style="margin:0; display:flex; align-items:center; gap:8px; color:#f472b6;">
+                  <span>🎨</span> 形象设置（自身外貌特征认知与视觉立绘档案）
+                </h3>
+                <p class="field-hint" style="margin:4px 0 0 0;">
+                  让角色深度认知自己的样貌！无论是纯文本模型还是多模态模型，文字外貌特征均会注入灵魂认知中；多模态模型更会直接感知你上传的立绘图片。
+                </p>
+              </div>
+              <span id="char-visual-count-badge" class="badge" style="background:rgba(244, 114, 182, 0.2); color:#f472b6; font-size:12px; padding:4px 10px; border-radius:12px;">已载入 0 张立绘</span>
+            </div>
+
+            <div class="form-group">
+              <label style="font-weight:600; color:var(--text-primary); display:flex; align-items:center; gap:6px;">
+                <span>外貌特征描述 (文字设定，纯文本与多模态模型均生效)</span>
+              </label>
+              <textarea id="input-char-visual-desc" class="studio-textarea" rows="4" placeholder="详细描述角色的外貌特征、身材体型、发型发色、瞳色容貌、常穿服装风格、标志性饰品等。当有人询问你的长相或穿着时，角色将以此为准则生动回答自己..."></textarea>
+              <p class="field-hint">💡 无论是纯文本模型（如 DeepSeek-Chat）还是多模态模型，该描述均会自动注入提示词，让角色清楚认知自己的身体形象、外貌与穿着打扮。</p>
+            </div>
+
+            <!-- 🎯 表情包生成基准立绘卡片 -->
+            <div class="form-group mt-3" style="border: 1px dashed rgba(168, 85, 247, 0.45); background: rgba(168, 85, 247, 0.04); border-radius: 10px; padding: 14px 16px;">
+              <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
+                <div>
+                  <label style="font-weight:600; color:var(--accent-purple); display:flex; align-items:center; gap:6px; font-size:14px; margin:0;">
+                    <span>🎯</span> 表情包生成基准立绘 (Emoji Benchmark Portrait)
+                  </label>
+                  <p class="field-hint" style="margin:4px 0 0 0; font-size:12.5px;">
+                    AI 自动扩充与生成表情包的核心视觉基准！生图时将严格以此立绘（发型发色、瞳色、服装配饰等）与上方外貌描述为绝对模板，确保角色表情包视觉特征高度一致。
+                  </p>
+                </div>
+                <div style="display:flex; gap:8px;">
+                  <input type="file" id="input-char-emoji-ref-file" accept="image/*" style="display:none">
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-upload-char-emoji-ref">
+                    📤 上传专属基准立绘
+                  </button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-clear-char-emoji-ref" style="display:none;">
+                    🗑️ 清除专属
+                  </button>
+                </div>
+              </div>
+
+              <div style="display:flex; align-items:center; gap:16px; margin-top:12px; flex-wrap:wrap;">
+                <div id="char-emoji-ref-preview-wrap" style="width:84px; height:84px; border-radius:8px; border:2px solid rgba(168, 85, 247, 0.4); background:rgba(0,0,0,0.3); display:flex; align-items:center; justify-content:center; overflow:hidden; position:relative; flex-shrink:0;">
+                  <img id="char-emoji-ref-preview" src="" style="width:100%; height:100%; object-fit:cover; display:none;" alt="基准立绘">
+                  <span id="char-emoji-ref-placeholder" style="color:var(--text-secondary); font-size:11.5px; text-align:center; padding:4px;">未设基准</span>
+                </div>
+                <div style="flex:1; min-width:200px;">
+                  <div id="char-emoji-ref-status" style="font-size:13px; color:var(--text-primary); font-weight:600;">
+                    尚未设置专属基准立绘
+                  </div>
+                  <div style="font-size:12px; color:var(--text-secondary); margin-top:4px; line-height:1.5;">
+                    • 可点击右上角按钮直接单独上传一张最清晰的正面/半身立绘作为生图基准<br>
+                    • 也可在下方「形象立绘图库」中对已有立绘点击 <span style="color:var(--accent-purple); font-weight:600;">「🎯 设为基准」</span> 快速绑定<br>
+                    • 若未单独指定，生图时将默认自动选取图库第一张有效立绘作为基准
+                  </div>
+                  <input type="hidden" id="input-char-emoji-ref-val" value="">
+                </div>
+              </div>
+            </div>
+
+            <div class="form-group mt-3">
+              <label style="font-weight:600; color:var(--text-primary);">形象立绘 / 外观参考图片 (支持上传多张立绘或图片素材)</label>
+              <div style="display:flex; gap:10px; align-items:center; margin-bottom:10px; flex-wrap:wrap;">
+                <input type="file" id="input-char-visual-file" accept="image/*" multiple style="display:none">
+                <button type="button" class="btn btn-secondary" id="btn-upload-char-visual">
+                  📁 上传本地立绘图片
+                </button>
+                <input type="text" id="input-char-visual-url" class="studio-input" placeholder="或输入外部图片 URL 地址" style="flex:1; min-width:220px;">
+                <button type="button" class="btn btn-secondary" id="btn-add-char-visual-url">➕ 添加 URL</button>
+              </div>
+              <div id="char-visual-dropzone" class="visual-dropzone" style="border: 1px dashed rgba(244, 114, 182, 0.4); border-radius: 8px; padding: 12px; min-height: 80px; background: rgba(0,0,0,0.25);">
+                <div id="char-visual-gallery" style="display: flex; flex-wrap: wrap; gap: 12px;"></div>
+                <div id="char-visual-empty-hint" style="color:var(--text-secondary); font-size:13px; text-align:center; padding:15px 0;">
+                  暂未添加任何形象立绘，可点击上方按钮上传或粘贴图片链接
+                </div>
+              </div>
+              <p class="field-hint">💡 纯文本模型也可以上传立绘存档（大模型会认知到“已建立立绘档案”并结合文字特征生动应答）；若当前模型开启多模态，立绘更会直传大模型。</p>
+            </div>
+          </div>
+
+          <!-- 🛑 角色避坑铁律与纠偏红线知识库 -->
+          <div class="card mt-4" style="border: 1px solid rgba(244, 63, 94, 0.3); background: rgba(244, 63, 94, 0.03);">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+              <div>
+                <h3 class="card-title" style="margin:0; color:var(--accent-rose);">🛑 角色避坑铁律与纠偏红线知识库</h3>
+                <p class="field-hint" style="margin:4px 0 0 0;">通过 QQ 聊天发送 <code style="color:var(--accent-cyan)">#纠正 &lt;意见&gt;</code> 或在此处录入。大模型拼装灵魂提示词时作为最高优先级红线注入，确保不再犯同类语气错误！</p>
+              </div>
+              <button class="btn btn-primary" id="btn-open-correction-modal">+ 录入避坑铁律</button>
+            </div>
+            <div class="bindings-table-wrap">
+              <table class="studio-table" id="corrections-table">
+                <thead>
+                  <tr>
+                    <th style="width:70px;">编号</th>
+                    <th style="width:160px;">触发场景</th>
+                    <th>纠偏意见 / 行为红线禁令</th>
+                    <th style="width:180px;">推荐示范语气</th>
+                    <th style="width:90px;">命中次数</th>
+                    <th style="width:80px;">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="corrections-tbody">
+                  <!-- 动态渲染 -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 2.5: 触发与连发配置 (独立人设模版参数) -->
+      <div class="tab-pane" id="tab-dispatch">
+        <div class="pane-header">
+          <div>
+            <h2>群聊触发与拟人化消息连发配置</h2>
+            <p class="subtitle">
+              当前正在配置：<span class="active-char-badge" id="dispatch-char-name">祀</span> 的独立触发与连发机制。每个人设模版均独立存储并生效以下所有设置。
+            </p>
+          </div>
+          <div class="btn-group">
+            <button class="btn btn-save-auto-restart" id="btn-save-dispatch-top">
+              <span>💾</span> 保存设置并自动重启
+            </button>
+          </div>
+        </div>
+
+        <div class="dispatch-config-panel">
+          <!-- 上部网格：触发与响应机制 -->
+          <div class="dispatch-grid">
+            <!-- 群聊触发模式 -->
+            <div class="dispatch-field">
+              <label class="dispatch-label" for="cfg-trigger-mode">群聊触发模式</label>
+              <div class="dispatch-select-wrap">
+                <select id="cfg-trigger-mode" class="dispatch-select">
+                  <option value="both">两者皆可 (推荐: @ 或 关键词均可)</option>
+                  <option value="at">仅 @ 机器人触发</option>
+                  <option value="keyword">仅关键词前缀触发</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- 触发关键词 -->
+            <div class="dispatch-field">
+              <label class="dispatch-label" for="cfg-trigger-keywords">触发关键词 (支持多个，逗号隔开)</label>
+              <input type="text" id="cfg-trigger-keywords" class="dispatch-input" placeholder="祀, 小葱, 小祀, 哈子小祀">
+              <p class="dispatch-hint">群消息以列表中任一词开头即可触发唤醒</p>
+            </div>
+
+            <!-- 记忆轮数 -->
+            <div class="dispatch-field">
+              <label class="dispatch-label" for="cfg-memory-rounds">记忆轮数</label>
+              <input type="number" id="cfg-memory-rounds" class="dispatch-input" min="1" max="1000" placeholder="100">
+              <p class="dispatch-hint">保留最近 N 轮对话上下文 (无上限限制)</p>
+            </div>
+
+            <!-- 回复间隔 (秒) -->
+            <div class="dispatch-field">
+              <label class="dispatch-label" for="cfg-throttle">回复间隔 (秒)</label>
+              <input type="number" id="cfg-throttle" class="dispatch-input" min="0" step="0.5" placeholder="5">
+              <p class="dispatch-hint">对同一目标的最小回复冷却时间 (无上限限制)</p>
+            </div>
+
+            <!-- 群聊指向性回复 -->
+            <div class="dispatch-field">
+              <label class="dispatch-label" for="cfg-quote-reply">群聊指向性回复</label>
+              <div class="dispatch-select-wrap">
+                <select id="cfg-quote-reply" class="dispatch-select">
+                  <option value="1">开启 (推荐: 引用触发者消息并@他回复)</option>
+                  <option value="0">关闭 (直接发送回复，不引用也不@)</option>
+                </select>
+              </div>
+              <p class="dispatch-hint">群聊中被唤醒时，首条气泡引用并@触发者，让回复对象更明确（连发时仅首句引用@，防刷屏）</p>
+            </div>
+
+            <!-- 私聊好友消息等待阈值 (秒) -->
+            <div class="dispatch-field">
+              <label class="dispatch-label" for="cfg-friend-buffer">私聊好友消息等待阈值 (秒)</label>
+              <input type="number" id="cfg-friend-buffer" class="dispatch-input" min="0" step="0.5" placeholder="7">
+              <p class="dispatch-hint">私聊时，等待对方连续发完多条消息后再统一回复的时长（相当于等人把话说完）。设为 0 则立即回复</p>
+            </div>
+
+            <!-- 长时间未对话感知阈值 (分钟) -->
+            <div class="dispatch-field">
+              <label class="dispatch-label" for="cfg-time-gap-threshold">长时间未对话感知阈值 (分钟)</label>
+              <input type="number" id="cfg-time-gap-threshold" class="dispatch-input" min="0" max="1440" placeholder="30">
+              <p class="dispatch-hint">距离上次对话超过此时间（例如 30 分钟）时，系统自动将现实时间、上次时间及时间差注入模型，告别“以为上一秒刚发生”的时空错乱感。设为 0 则每次都感知</p>
+            </div>
+          </div>
+
+          <!-- 分割标题：拟人化消息连发 -->
+          <div class="dispatch-section-divider">
+            <h3 class="dispatch-section-title">
+              <span class="dispatch-section-icon">💬</span> 拟人化消息连发 (避免单条过长)
+            </h3>
+          </div>
+
+          <!-- 下部网格：拟人化分句配置 -->
+          <div class="dispatch-grid">
+            <!-- 多句分开发送 -->
+            <div class="dispatch-field">
+              <label class="dispatch-label" for="cfg-enable-multi-msg">多句分开发送</label>
+              <div class="dispatch-select-wrap">
+                <select id="cfg-enable-multi-msg" class="dispatch-select">
+                  <option value="1">开启 (推荐: 长回复拆分为多条短气泡连发)</option>
+                  <option value="0">关闭 (单条完整消息一次性发送)</option>
+                </select>
+              </div>
+              <p class="dispatch-hint">像真人聊天一样分段发送短消息</p>
+            </div>
+
+            <!-- 单句切分字数阈值 -->
+            <div class="dispatch-field">
+              <label class="dispatch-label" for="cfg-split-max-chars">单句切分字数阈值 (超过多少字切分)</label>
+              <input type="number" id="cfg-split-max-chars" class="dispatch-input" min="1" placeholder="1">
+              <p class="dispatch-hint">单句达到该字数时，遇逗号/句号自动切分 (无上限限制)</p>
+            </div>
+
+            <!-- 单次最大分句数 -->
+            <div class="dispatch-field">
+              <label class="dispatch-label" for="cfg-max-split-msg">单次最大分句数</label>
+              <input type="number" id="cfg-max-split-msg" class="dispatch-input" min="1" max="20" placeholder="2">
+              <p class="dispatch-hint">单次允许拆分的最大气泡数 (无上限限制)</p>
+            </div>
+
+            <!-- 气泡打字停顿 (秒) -->
+            <div class="dispatch-field">
+              <label class="dispatch-label" for="cfg-split-delay">气泡打字停顿 (秒)</label>
+              <input type="number" id="cfg-split-delay" class="dispatch-input" min="0" step="0.1" placeholder="1">
+              <p class="dispatch-hint">气泡之间的停顿延迟 (无上限限制)</p>
+            </div>
+          </div>
+
+          <!-- 底部操作按钮栏 -->
+          <div class="dispatch-actions-bar">
+            <button class="btn btn-save-auto-restart" id="btn-save-dispatch">
+              <span>💾</span> 保存设置并自动重启
+            </button>
+            <button class="btn btn-restart-only" id="btn-restart-service">
+              <span class="icon-refresh">🔄</span> 单独重启服务
+            </button>
+            <button class="btn btn-secondary" id="btn-save-dispatch-only" style="margin-left: auto;">
+              <span>💾</span> 仅保存当前角色配置 (不重启)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 3: 台词语料库 -->
+      <div class="tab-pane" id="tab-lines">
+        <div class="pane-header">
+          <div>
+            <h2>台词语料库 (Few-Shot 动态注入器)</h2>
+            <p class="subtitle">为角色注入真实台词。每次生成回复时，系统将动态随机抽取 3~5 条注入 Prompt，强制纠偏模型语气。</p>
+          </div>
+          <div class="btn-group">
+            <button class="btn btn-accent" id="btn-open-txt-import-modal">📂 批量导入 TXT 剧情文档</button>
+            <button class="btn btn-secondary" id="btn-batch-add-lines">📋 批量多行文本粘贴</button>
+            <button class="btn btn-primary" id="btn-add-single-line">+ 添加单条台词</button>
+          </div>
+        </div>
+
+        <!-- 分类胶囊标签筛选 -->
+        <div class="category-pills" id="lines-category-pills">
+          <button class="pill active" data-cat="all">全部台词</button>
+          <button class="pill" data-cat="story">📖 剧情原话</button>
+          <button class="pill" data-cat="daily">日常闲聊</button>
+          <button class="pill" data-cat="tsundere">傲娇炸毛</button>
+          <button class="pill" data-cat="work">打工摸鱼</button>
+          <button class="pill" data-cat="late_night">深夜瞌睡</button>
+          <button class="pill" data-cat="inner_voice">内心独白</button>
+        </div>
+
+        <div class="lines-list-container" id="lines-list">
+          <!-- 动态渲染台词卡片 -->
+        </div>
+
+        <!-- 🔑 快捷关键词秒回 (零 Token 消耗) -->
+        <div class="card mt-4" style="border: 1px solid rgba(245, 158, 11, 0.3); background: rgba(245, 158, 11, 0.03);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <div>
+              <h3 class="card-title" style="margin:0; color:var(--accent-amber);">🔑 快捷关键词秒回规则 (无需 LLM 零 Token 消耗)</h3>
+              <p class="field-hint" style="margin:4px 0 0 0;">精确、模糊或正则匹配特定词，直接秒发预设文案，不调用大模型，零延迟、零消耗。</p>
+            </div>
+            <button class="btn btn-primary" id="btn-open-keyword-modal">+ 添加关键词规则</button>
+          </div>
+          <div class="bindings-table-wrap">
+            <table class="studio-table" id="keywords-table">
+              <thead>
+                <tr>
+                  <th style="width:140px;">关键词</th>
+                  <th style="width:100px;">匹配模式</th>
+                  <th>预设回复语料 (随机触发)</th>
+                  <th style="width:90px;">状态</th>
+                  <th style="width:80px;">操作</th>
+                </tr>
+              </thead>
+              <tbody id="keywords-tbody">
+                <!-- 动态渲染 -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 4: 表情包资产 -->
+      <div class="tab-pane" id="tab-emojis">
+        <div class="pane-header">
+          <div>
+            <h2>表情包资产中心</h2>
+            <p class="subtitle">支持批量框选拖拽上传。为每个表情包标注情绪或绑定触发词，聊天时随文字连发。</p>
+          </div>
+          <button class="btn btn-primary" id="btn-upload-emoji-modal">📤 批量拖拽上传表情包</button>
+        </div>
+
+        <!-- 🌟 页面常驻一键拖拽上传横幅 -->
+        <div id="tab-emojis-banner-dropzone" style="border: 2px dashed rgba(59, 130, 246, 0.45); background: rgba(59, 130, 246, 0.03); border-radius: 12px; padding: 20px 24px; margin-bottom: 20px; text-align: center; cursor: pointer; transition: all 0.25s ease;">
+          <input type="file" id="input-tab-emojis-file" multiple accept="image/png,image/jpeg,image/gif,image/webp" style="display: none;">
+          <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px;">
+            <div style="display: flex; align-items: center; gap: 14px; text-align: left;">
+              <span style="font-size: 36px;">🖼️</span>
+              <div>
+                <div style="font-weight: 600; font-size: 15px; color: var(--text-primary); margin-bottom: 4px;">
+                  点击打开文件管理器，或直接将表情包文件拖拽到本区域
+                </div>
+                <div style="font-size: 12.5px; color: var(--text-secondary);">
+                  支持格式：<strong style="color:var(--accent-cyan);">GIF 动图</strong>、<strong>PNG</strong>、<strong>JPG/JPEG</strong>、<strong>WebP</strong> · 支持按住 Ctrl/Shift 批量框选多张
+                </div>
+              </div>
+            </div>
+            <button type="button" class="btn btn-primary" id="btn-tab-browse-files">
+              📂 打开文件系统选择
+            </button>
+          </div>
+        </div>
+
+        <!-- 🎨 AI 动态生图扩充表情包配置 (AI Meme Generation) -->
+        <div class="card form-card mb-4" style="border: 1px solid rgba(168, 85, 247, 0.4); background: rgba(168, 85, 247, 0.03);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:10px;">
+            <div>
+              <h3 class="card-title" style="margin:0; display:flex; align-items:center; gap:8px; color:var(--accent-purple);">
+                <span>🎨</span> 表情包心声驱动与 AI 动态生图扩充 (Meme & Generation)
+              </h3>
+              <p class="field-hint" style="margin:4px 0 0 0;">
+                优先依照<strong>心声 (内心独白)</strong> 中的即时心情发送贴切表情包（避免整体开心时仍发开心表情包）。支持设置防重复发送冷却轮次；当该情绪下表情包全部在冷却中或缺少时，自动调用生图大模型扩充入库并即刻发送！
+              </p>
+            </div>
+            <label class="switch-label">
+              <span class="switch-toggle">
+                <input type="checkbox" id="input-emoji-gen-enabled" checked>
+                <span class="switch-slider"></span>
+              </span>
+              <span>开启自动生图扩充</span>
+            </label>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group flex-2">
+              <label>生图 API 接口地址 (OpenAI 兼容 / 硅基流动 / 通义 / SD WebUI)</label>
+              <input type="text" id="input-emoji-gen-api-base" class="studio-input" placeholder="例如: https://api.siliconflow.cn/v1 或 https://api.openai.com/v1">
+            </div>
+            <div class="form-group flex-2">
+              <label>生图 API Key <span class="field-hint" style="display:inline; margin:0;">(填写 Key 即刻激活)</span></label>
+              <input type="password" id="input-emoji-gen-api-key" class="studio-input" placeholder="sk-...">
+            </div>
+            <div class="form-group flex-1">
+              <label>生图模型名称</label>
+              <input type="text" id="input-emoji-gen-model" class="studio-input" placeholder="如 black-forest-labs/FLUX.1-schnell">
+            </div>
+            <div class="form-group" style="width:170px;">
+              <label>防重复发送冷却轮次</label>
+              <input type="number" id="input-emoji-gen-cooldown-rounds" class="studio-input" value="5" min="1" max="100">
+              <p class="field-hint">同表情包在此轮次内绝不重发</p>
+            </div>
+          </div>
+
+          <div class="form-row mt-2">
+            <div class="form-group flex-1">
+              <label>提示词风格前缀设定</label>
+              <input type="text" id="input-emoji-gen-prompt-prefix" class="studio-input" placeholder="二次元Q版表情包贴纸，可爱动漫角色贴纸，白底，简短生动的夸张表情动作，">
+            </div>
+            <div class="form-group flex-1">
+              <label>提示词风格后缀设定</label>
+              <input type="text" id="input-emoji-gen-prompt-suffix" class="studio-input" placeholder="，chibi anime sticker, white background, expressive emote, meme style, high quality">
+            </div>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px; flex-wrap:wrap; gap:10px;">
+            <div style="font-size:12px; color:var(--text-secondary);">
+              💡 自动结合当前角色的【自身外貌认知】、【心境七维状态】与【回复台词】构建生动画面，生成后自动入库并直接发到 QQ 群中。
+            </div>
+            <div class="btn-group">
+              <button type="button" class="btn btn-secondary" id="btn-open-test-emoji-gen">✨ 手动测试生成一张</button>
+              <button type="button" class="btn btn-success" id="btn-save-emoji-gen">💾 保存生图配置</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="emoji-waterfall-grid" id="emojis-grid">
+          <!-- 动态渲染表情包网格 -->
+        </div>
+      </div>
+
+      <!-- Tab 5: 双擎认知记忆 -->
+      <div class="tab-pane" id="tab-memories">
+        <div class="pane-header">
+          <div>
+            <h2>双擎认知记忆中心 (Dual-Engine Memory Inspector)</h2>
+            <p class="subtitle">将本地 <strong>Ollama bge-m3 1024 维高维语义向量</strong> 与 <strong>艾宾浩斯物理半衰期 (2^-Δt/30)</strong> 结合，自然淡忘，同义唤醒。</p>
+          </div>
+          <div class="btn-group">
+            <button class="btn btn-secondary" id="btn-inspect-ollama">🔍 刷新 Ollama 状态</button>
+            <button class="btn btn-primary" id="btn-add-memory-modal">+ 录入情境记忆</button>
+          </div>
+        </div>
+
+        <!-- Ollama 本地记忆向量特征提取配置与探针控制卡片 (专职记忆向量处理，不耦合对话模型) -->
+        <div class="card mb-4" style="border: 1px solid rgba(16, 185, 129, 0.3); background: rgba(16, 185, 129, 0.03);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <div>
+              <h3 class="card-title" style="margin:0; display:flex; align-items:center; gap:8px;">
+                <span>🦙</span> 本地 Ollama 记忆向量特征引擎 (Embedding Vector Engine)
+              </h3>
+              <p class="field-hint" style="margin:4px 0 0 0;">专职负责生成高维语义向量与艾宾浩斯情境回忆召回，与大语言模型对话及优雅降级完全解耦。</p>
+            </div>
+            <div class="btn-group">
+              <button class="btn btn-secondary" id="btn-test-ollama-config">🔍 立即测试向量连通性</button>
+              <button class="btn btn-success" id="btn-save-ollama-config">💾 保存向量引擎配置</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group flex-2">
+              <label>Ollama 服务地址 (Host URL)</label>
+              <input type="text" id="input-ollama-host" class="studio-input" value="http://localhost:11434" placeholder="http://localhost:11434">
+              <p class="field-hint">本地 Ollama 默认端口为 11434，局域网其它机器请输入对应 IP 与端口。</p>
+            </div>
+            <div class="form-group flex-3">
+              <label>Embedding 特征抽取模型 (推荐 bge-m3:latest)</label>
+              <input type="text" list="datalist-ollama-models" id="input-embedding-model" class="studio-input" value="bge-m3:latest" placeholder="bge-m3:latest">
+              <datalist id="datalist-ollama-models">
+                <option value="bge-m3:latest"></option>
+                <option value="nomic-embed-text:latest"></option>
+                <option value="mxbai-embed-large:latest"></option>
+              </datalist>
+              <p class="field-hint">用于生成高维语义向量（如 bge-m3 1024 维），负责艾宾浩斯情境回忆召回。</p>
+            </div>
+          </div>
+          <div id="ollama-live-probe-result" class="mt-2" style="font-size:13px; color:var(--text-secondary); padding:8px 12px; background:rgba(0,0,0,0.2); border-radius:6px; display:flex; justify-content:space-between; align-items:center;">
+            <span id="ollama-probe-detail-text">🟢 正在探测本地 Ollama 向量模型连通性...</span>
+            <span id="ollama-installed-models-text" style="font-size:12px; opacity:0.8;"></span>
+          </div>
+        </div>
+
+        <!-- 顶部高亮状态看板 -->
+        <div class="memory-stats-banner">
+          <div class="stat-card">
+            <div class="stat-title">Ollama 语义引擎</div>
+            <div class="stat-value" id="stat-ollama-status">🟢 正常连通</div>
+            <div class="stat-desc" id="stat-ollama-dim">特征向量维度：1024 维</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-title">半衰期物理公式</div>
+            <div class="stat-value">2^(-Δt / 30天)</div>
+            <div class="stat-desc">常温自然衰减，命中反弹唤醒</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-title">永久事实锁定</div>
+            <div class="stat-value highlight" id="stat-perm-count">0 条锁定</div>
+            <div class="stat-desc">核心事实（如生日喜恶）永不遗忘</div>
+          </div>
+        </div>
+
+        <!-- 记忆切片展示列表 -->
+        <div class="memory-list-wrap" id="memory-list">
+          <!-- 动态渲染记忆切片卡片 -->
+        </div>
+      </div>
+
+      <!-- Tab 6: 七维情绪与四道闸 -->
+      <div class="tab-pane" id="tab-mood">
+        <div class="pane-header">
+          <div>
+            <h2>七维情绪与四道阻尼闸门 (大肥鱼灵魂状态机)</h2>
+            <p class="subtitle">七维动态情绪，通过死区闸、单步截断闸、极值阻尼闸和隔夜余温闸，杜绝一句话情绪失控的虚假感。</p>
+          </div>
+          <button class="btn btn-success" id="btn-save-mood">💾 保存情绪与阻尼配置</button>
+        </div>
+
+        <div class="form-grid-two-cols">
+          <!-- 左侧：七根动态能量槽 -->
+          <div class="card">
+            <h3 class="card-title">七维情绪当前实时能量槽</h3>
+            <div class="mood-bars-wrap" id="mood-bars-container">
+              <!-- 动态渲染7根彩色能量槽 -->
+            </div>
+          </div>
+
+          <!-- 右侧：四道阻尼闸门配置 -->
+          <div class="card">
+            <h3 class="card-title">四道阻尼闸门算法参数</h3>
+
+            <div class="slider-group">
+              <div class="slider-header">
+                <span>① 单轮步长上限截断 (Step Limit)</span>
+                <span class="slider-val" id="val-step-limit">20 分</span>
+              </div>
+              <input type="range" id="slider-step-limit" min="5" max="50" value="20" class="studio-slider">
+              <p class="field-hint">单次对话单项情绪最多变化的分值，防止过激情绪陡增陡跌。</p>
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-header">
+                <span>② 死区闸阈值 (Deadband)</span>
+                <span class="slider-val" id="val-deadband">3 分</span>
+              </div>
+              <input type="range" id="slider-deadband" min="0" max="10" value="3" class="studio-slider">
+              <p class="field-hint">微小的琐碎情绪变动（如变化小于3分）直接过滤，不扰动心态。</p>
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-header">
+                <span>③ 极值阻尼系数 (Extreme Damping)</span>
+                <span class="slider-val" id="val-extreme-damping">0.6</span>
+              </div>
+              <input type="range" id="slider-extreme-damping" min="0.1" max="1.0" step="0.05" value="0.6" class="studio-slider">
+              <p class="field-hint">情绪越接近 100 分极端状态时，所承受的反向阻力越大。</p>
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-header">
+                <span>④ 隔夜留余温比例 (Overnight Decay)</span>
+                <span class="slider-val" id="val-overnight-decay">25%</span>
+              </div>
+              <input type="range" id="slider-overnight-decay" min="0" max="50" value="25" class="studio-slider">
+              <p class="field-hint">第二天醒来时，自动保留昨夜沉淀的 25% 情绪底色。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 7: 主动搭讪与生物节律 -->
+      <div class="tab-pane" id="tab-proactive">
+        <div class="pane-header">
+          <div>
+            <h2>本地零 Token 阶梯掷骰子与生物作息节律</h2>
+            <p class="subtitle">闲置时本地时钟定时掷骰子，零消耗判定；作息就寝期间自动免打扰。</p>
+          </div>
+          <button class="btn btn-success" id="btn-save-rhythm">💾 保存生物节律</button>
+        </div>
+
+        <div class="form-grid-two-cols">
+          <div class="card">
+            <h3 class="card-title">本地零 Token 主动搭讪阶梯</h3>
+            <div class="ladder-visual">
+              <div class="ladder-step">
+                <span class="ladder-time">静默 0~30 分钟</span>
+                <span class="ladder-prob prob-0">0% 概率</span>
+                <span class="ladder-desc">绝不插话</span>
+              </div>
+              <div class="ladder-step">
+                <span class="ladder-time">静默 30~60 分钟</span>
+                <span class="ladder-prob prob-low">5% 概率</span>
+                <span class="ladder-desc">极小概率探头</span>
+              </div>
+              <div class="ladder-step">
+                <span class="ladder-time">静默 60~120 分钟</span>
+                <span class="ladder-prob prob-mid">15% 概率</span>
+                <span class="ladder-desc">闲得发慌，想找人唠嗑</span>
+              </div>
+              <div class="ladder-step">
+                <span class="ladder-time">静默 > 120 分钟</span>
+                <span class="ladder-prob prob-high">30% 概率</span>
+                <span class="ladder-desc">基于过往记忆主动搭讪</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 class="card-title">生物作息与疲惫阈值</h3>
+            <div class="form-row">
+              <div class="form-group flex-1">
+                <label>就寝入睡时间</label>
+                <input type="time" id="input-sleep-start" class="studio-input" value="23:30">
+              </div>
+              <div class="form-group flex-1">
+                <label>早晨苏醒时间</label>
+                <input type="time" id="input-sleep-end" class="studio-input" value="07:30">
+              </div>
+            </div>
+
+            <div class="form-group mt-3">
+              <label>活力满满 Token 阈值</label>
+              <input type="number" id="input-token-energetic" class="studio-input" value="2000">
+              <p class="field-hint">未消耗达到此阈值前，角色处于体力充沛状态。</p>
+            </div>
+
+            <div class="form-group">
+              <label>疲惫困倦（晕碳）Token 阈值</label>
+              <input type="number" id="input-token-exhausted" class="studio-input" value="8000">
+              <p class="field-hint">单日连续聊到此阈值后，角色开始喊累、打哈欠、渴望睡觉摸鱼。</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- 🎲 主动搭讪机制全局控制 -->
+        <div class="card mt-4" style="border: 1px solid rgba(59, 130, 246, 0.3); background: rgba(59, 130, 246, 0.03);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <div>
+              <h3 class="card-title" style="margin:0; color:var(--accent-blue);">🎲 拟人化主动搭讪与节律控制</h3>
+              <p class="field-hint" style="margin:4px 0 0 0;">在群聊或私聊长时间无消息时，根据生物作息时钟与闲置阶梯掷骰子，主动抛出话题或关心人类。</p>
+            </div>
+            <div class="btn-group">
+              <button class="btn btn-secondary" id="btn-test-proactive-ui">🎲 立即测试搭讪文案</button>
+              <button class="btn btn-success" id="btn-save-proactive-config">💾 保存搭讪配置</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group flex-1">
+              <label>主动搭讪总开关</label>
+              <label class="switch-label mt-2">
+                <span class="switch-toggle">
+                  <input type="checkbox" id="switch-proactive-enable" checked>
+                  <span class="switch-slider"></span>
+                </span>
+                <span>开启主动搭讪</span>
+              </label>
+            </div>
+            <div class="form-group flex-1">
+              <label>单日主动搭讪上限 (次)</label>
+              <input type="number" id="input-proactive-max" class="studio-input" value="5" min="1" max="50">
+            </div>
+            <div class="form-group flex-1">
+              <label>静默等待判定时长 (小时)</label>
+              <input type="number" id="input-proactive-wait" class="studio-input" value="2.0" step="0.5" min="0.5" max="24">
+            </div>
+          </div>
+          <div class="form-row mt-2">
+            <div class="form-group flex-1">
+              <label>夜间免打扰静默起始</label>
+              <input type="time" id="input-proactive-quiet-start" class="studio-input" value="23:30">
+            </div>
+            <div class="form-group flex-1">
+              <label>早晨苏醒允许搭讪</label>
+              <input type="time" id="input-proactive-quiet-end" class="studio-input" value="08:00">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 8: 群聊专属分配 -->
+      <div class="tab-pane" id="tab-bindings">
+        <div class="pane-header">
+          <div>
+            <h2>群聊专属角色分流分配</h2>
+            <p class="subtitle">让群 A 绑定大肥鱼（摸鱼幽默），群 B 绑定甘雨（认真克制）。无需重启，下一秒全群实时生效。</p>
+          </div>
+          <button class="btn btn-primary" id="btn-add-binding-modal">+ 添加专属绑定</button>
+        </div>
+
+        <div class="bindings-table-wrap">
+          <table class="studio-table" id="bindings-table">
+            <thead>
+              <tr>
+                <th>会话目标 (群号/私聊ID)</th>
+                <th>类型</th>
+                <th>专属绑定角色</th>
+                <th>自定义群内昵称</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <!-- 动态填充 -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Tab 9: 试机房沙盒 -->
+      <div class="tab-pane" id="tab-playground">
+        <div class="pane-header">
+          <div>
+            <h2>在线试机房沙盒 (Playground Live Inspector)</h2>
+            <p class="subtitle">无需在 QQ 群测试，在此直观体验真实的拟人化打字机延迟、思维链内心独白与双擎记忆命中明细。</p>
+          </div>
+        </div>
+
+        <div class="playground-layout">
+          <!-- 左侧模拟对话聊天窗 -->
+          <div class="chat-sandbox card">
+            <div class="chat-messages" id="playground-messages">
+              <div class="msg-bubble msg-bot">
+                <div class="bubble-sender">大肥鱼</div>
+                <div class="bubble-content">呼……又把本鱼叫来试机房？今天不给两包小鱼干本鱼可不开工！</div>
+              </div>
+            </div>
+            <div class="chat-input-bar">
+              <input type="text" id="playground-input" class="studio-input" placeholder="输入一句话进行试聊（例如：手被热水烫到了）...">
+              <button class="btn btn-primary" id="btn-playground-send">发送试聊</button>
+            </div>
+          </div>
+
+          <!-- 右侧实时透视仪面板 -->
+          <div class="inspector-panel card">
+            <h3 class="card-title">🔍 运行时拟人透视仪</h3>
+
+            <div class="inspect-item">
+              <span class="inspect-label">拟人化打字延迟</span>
+              <span class="inspect-val highlight" id="inspect-typing-delay">- ms</span>
+            </div>
+
+            <div class="inspect-item">
+              <span class="inspect-label">思维链心声独白 (&lt;think&gt;)</span>
+              <div class="inspect-thought-box" id="inspect-thought">*(暂无心理活动)*</div>
+            </div>
+
+            <div class="inspect-item">
+              <span class="inspect-label">双擎命中的情境回忆 (Top 2)</span>
+              <div class="matched-memories-box" id="inspect-matched-memories">
+                <p class="empty-hint">发送对话后将在此透视高维语义匹配度与时间衰减</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 10: 权限与名单中心 -->
+      <div class="tab-pane" id="tab-security">
+        <div class="pane-header">
+          <div>
+            <h2>🛡️ 权限与名单中心 (Access Control & Whitelist)</h2>
+            <p class="subtitle">统一管理主人绑定、严格群聊白名单免打扰模式与细粒度权限控制，杜绝无关打扰与机器人互掐。</p>
+          </div>
+        </div>
+
+        <div class="security-grid">
+          <!-- 卡片 1: 👑 主人 QQ 绑定 -->
+          <div class="security-card">
+            <div class="security-card-header">
+              <h3>👑 主人 QQ 绑定 (最高管理权限)</h3>
+              <button class="btn btn-primary" id="btn-save-master-settings">💾 保存主人配置</button>
+            </div>
+            <div class="form-group">
+              <label>主人 QQ 账号列表 (多个以英文逗号分隔)</label>
+              <input type="text" id="input-master-qq" class="studio-input" placeholder="例如：10001, 10002">
+              <p class="field-hint">绑定为主人后：① 享受专属亲昵人设与增量灵魂羁绊；② 拥有最高管理权，在 QQ 聊天内可直接使用所有调试语法（免开网页调参）；③ 可直接增删白名单/黑名单。</p>
+            </div>
+          </div>
+
+          <!-- 卡片 2: 🛡️ 群聊白名单免打扰策略 -->
+          <div class="security-card">
+            <div class="security-card-header">
+              <h3>🛡️ 群聊响应策略与免打扰</h3>
+              <label class="switch-label">
+                <span class="switch-toggle">
+                  <input type="checkbox" id="switch-group-whitelist" checked>
+                  <span class="switch-slider"></span>
+                </span>
+                <span>严格群聊白名单模式</span>
+              </label>
+            </div>
+            <p style="font-size: 13px; color: var(--text-secondary); line-height: 1.6;">
+              <strong>开启严格白名单模式时：</strong>未加入白名单的群聊一律<strong>彻底不做任何回应</strong>（完全静默，不消耗任何 LLM Token，不打扰群友）。<br>
+              若需要机器人在某个群工作，请先在下方白名单添加该群号，或由主人在群内发送 <code style="color:var(--accent-cyan)">#加白名单 &lt;群号&gt; group</code> 即可激活。
+            </p>
+          </div>
+
+          <!-- 卡片 3: 📋 授权白名单列表 (细粒度权限开放) -->
+          <div class="security-card">
+            <div class="security-card-header">
+              <h3>📋 授权白名单列表 (细粒度权限)</h3>
+              <button class="btn btn-primary" id="btn-open-whitelist-modal">+ 添加白名单</button>
+            </div>
+            <div class="bindings-table-wrap">
+              <table class="studio-table" id="whitelist-table">
+                <thead>
+                  <tr>
+                    <th>目标 (QQ号 / 群号)</th>
+                    <th>类型</th>
+                    <th>备注说明</th>
+                    <th>💬 允许聊天</th>
+                    <th>⚡ 快捷指令</th>
+                    <th>🎲 主动搭讪</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="whitelist-tbody">
+                  <!-- 动态加载 -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 卡片 4: 🚫 拦截黑名单 (杜绝机器人互掐与违规用户) -->
+          <div class="security-card">
+            <div class="security-card-header">
+              <h3>🚫 拦截黑名单 (静默忽略 / 防止Bot互掐)</h3>
+              <button class="btn btn-danger" id="btn-open-blacklist-modal">+ 添加黑名单</button>
+            </div>
+            <div class="bindings-table-wrap">
+              <table class="studio-table" id="blacklist-table">
+                <thead>
+                  <tr>
+                    <th>目标 ID (QQ号 / 机器人)</th>
+                    <th>类型</th>
+                    <th>拦截原因 / 备注</th>
+                    <th>添加时间</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="blacklist-tbody">
+                  <!-- 动态加载 -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 11: 快捷指令秘籍 -->
+      <div class="tab-pane" id="tab-cheatsheet">
+        <div class="pane-header">
+          <div>
+            <h2>📖 QQ 聊天内快捷调试指令秘籍 (Quick Command Cheatsheet)</h2>
+            <p class="subtitle">无需每次打开网页面板，在 QQ 聊天窗（私聊或群聊）中直接发送指令，即可实时调试性格、切换人设与控制名单。</p>
+          </div>
+          <button class="btn btn-secondary" id="btn-refresh-cheatsheet">🔄 刷新指令列表</button>
+        </div>
+
+        <div class="cheatsheet-banner">
+          <div class="cheatsheet-banner-text">
+            <h3>⚡ 无缝快捷控制指南</h3>
+            <p>包含性格微调、即时状态透视、情绪平复、情境记忆录入与抹除、白名单/黑名单管理等全部指令。点击任意指令示例即可一键复制！</p>
+          </div>
+          <div style="display: flex; gap: 8px;">
+            <span class="perm-badge perm-master">👑 主人特权</span>
+            <span class="perm-badge perm-whitelist">🔑 白名单可用</span>
+            <span class="perm-badge perm-all">👥 全员可用</span>
+          </div>
+        </div>
+
+        <!-- 分类胶囊标签筛选 -->
+        <div class="category-pills" id="cheatsheet-category-pills">
+          <button class="pill active" data-cat="all">全部指令</button>
+          <button class="pill" data-cat="character">🎭 角色与性格</button>
+          <button class="pill" data-cat="monitor">💓 情绪与状态</button>
+          <button class="pill" data-cat="memory">🧠 记忆操控</button>
+          <button class="pill" data-cat="group">🌐 群聊绑定</button>
+          <button class="pill" data-cat="security">🛡️ 权限名单 (主人特权)</button>
+        </div>
+
+        <div class="cheatsheet-grid" id="cheatsheet-grid">
+          <!-- 动态渲染快捷指令卡片 -->
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- 弹窗：导入酒馆角色卡 -->
+  <div class="modal-backdrop" id="modal-import-card">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>📥 导入酒馆角色卡 (SillyTavern PNG / JSON)</h3>
+        <button class="modal-close" data-close="modal-import-card">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="drag-drop-area" id="drop-zone-card">
+          <div class="drop-icon">📂</div>
+          <p class="drop-text">将 SillyTavern 角色卡 PNG 图片或 JSON 文件拖拽到此处</p>
+          <p class="drop-sub">系统将自动解析角色姓名、人设世界观与示例台词</p>
+          <input type="file" id="file-card-input" accept=".png,.json" style="display: none;">
+          <button class="btn btn-secondary mt-2" onclick="document.getElementById('file-card-input').click()">选择本地文件</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗：批量多行文本粘贴台词 -->
+  <div class="modal-backdrop" id="modal-batch-lines">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>📋 批量多行文本导入台词</h3>
+        <button class="modal-close" data-close="modal-batch-lines">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>导入到的台词分类</label>
+          <select id="batch-line-cat" class="studio-select">
+            <option value="story" selected>📖 剧情原话 / 经典台词 (推荐：剧情文本不清楚门类选此项)</option>
+            <option value="daily">☕ 日常闲聊</option>
+            <option value="tsundere">💢 傲娇炸毛</option>
+            <option value="work">💼 打工摸鱼</option>
+            <option value="late_night">🌙 深夜瞌睡</option>
+            <option value="inner_voice">💭 内心独白</option>
+            <option value="custom">✏️ 自定义输入分类标签...</option>
+          </select>
+        </div>
+        <div class="form-group" id="batch-line-cat-custom-wrap" style="display:none;">
+          <label>输入自定义分类标签 (如：主线第一章、羁绊剧情、战斗语音)</label>
+          <input type="text" id="batch-line-cat-custom" class="studio-input" placeholder="例如：主线第一章">
+        </div>
+        <div class="form-group">
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+            <input type="checkbox" id="batch-clean-prefix" checked style="accent-color:var(--accent-purple); width:16px; height:16px;">
+            <span style="font-size:13px; color:var(--text-secondary);">🧹 智能清洗：自动剔除开头的角色姓名与冒号 (例如 "祀："、"祀:"、"【祀】")</span>
+          </label>
+        </div>
+        <div class="form-group">
+          <label>粘贴台词多行文本 (一行一条，游戏剧情文本直接整段粘贴)</label>
+          <textarea id="batch-lines-textarea" class="studio-textarea" rows="10" placeholder="在此直接粘贴游戏剧情对话文本，一行一条，系统将自动切分并净化入库..."></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-close-btn" data-close="modal-batch-lines">取消</button>
+        <button class="btn btn-primary" id="btn-submit-batch-lines">确认切分入库</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗：批量导入 TXT 剧情文档 -->
+  <div class="modal-backdrop" id="modal-import-txt">
+    <div class="modal-dialog modal-dialog-lg" style="max-width: 680px;">
+      <div class="modal-header">
+        <h3>📂 批量导入 TXT 剧情文档</h3>
+        <button class="modal-close" data-close="modal-import-txt">&times;</button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:16px;">
+        <!-- 拖拽/点击上传区域 -->
+        <div class="drag-drop-area" id="txt-drop-zone" style="padding: 28px 20px;">
+          <div class="drop-icon" style="font-size: 38px; margin-bottom: 6px;">📄</div>
+          <p class="drop-text" style="font-size: 14px;">点击选择或将一个 / 多个 <strong>.txt</strong> 剧情文档拖拽到此处</p>
+          <p class="drop-sub" style="font-size: 12px; color: var(--text-muted); margin-top: 6px;">
+            txt 文本中每一行代表一句剧情台词；支持 Windows ANSI / GBK / UTF-8 编码自动识别，绝不乱码
+          </p>
+          <input type="file" id="input-txt-files" accept=".txt" multiple style="display: none;">
+          <button type="button" class="btn btn-secondary btn-sm" style="margin-top: 12px;" onclick="document.getElementById('input-txt-files').click()">
+            📂 选择本地 TXT 文件 (支持多选)
+          </button>
+        </div>
+
+        <!-- 已选文件统计与胶囊列表 -->
+        <div id="txt-files-summary-wrap" style="display: none; background: var(--bg-surface); padding: 12px 16px; border-radius: var(--radius-md); border: 1px solid var(--border-color);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <span style="font-size: 13px; font-weight: 600; color: var(--text-primary);" id="txt-files-count-badge">已选择 0 个文件</span>
+            <button type="button" class="btn btn-sm btn-ghost" id="btn-clear-txt-files" style="padding: 2px 8px; font-size: 12px; color: var(--accent-rose); cursor: pointer;">清空重选</button>
+          </div>
+          <div id="txt-files-pills" style="display: flex; flex-wrap: wrap; gap: 8px; max-height: 110px; overflow-y: auto;"></div>
+        </div>
+
+        <!-- 分类与命名规则配置 -->
+        <div class="form-row" style="display: flex; gap: 14px; align-items: flex-start;">
+          <div class="form-group flex-1">
+            <label>默认台词分类</label>
+            <select id="txt-import-cat" class="studio-select">
+              <option value="story" selected>📖 剧情原话 / 经典台词 (推荐剧情文本选此)</option>
+              <option value="plot">📜 剧情篇章</option>
+              <option value="daily">☕ 日常闲聊</option>
+              <option value="tsundere">💢 傲娇炸毛</option>
+              <option value="work">💼 打工摸鱼</option>
+              <option value="late_night">🌙 深夜瞌睡</option>
+              <option value="inner_voice">💭 内心独白</option>
+              <option value="custom">✏️ 自定义分类标签...</option>
+            </select>
+          </div>
+          <div class="form-group flex-1" id="txt-import-cat-custom-wrap" style="display: none;">
+            <label>自定义分类名称</label>
+            <input type="text" id="txt-import-cat-custom" class="studio-input" placeholder="例如：主线序章、角色羁绊">
+          </div>
+        </div>
+
+        <!-- 选项开关 -->
+        <div style="background: rgba(255, 255, 255, 0.02); padding: 12px 14px; border-radius: var(--radius-md); border: 1px solid var(--border-color); display: flex; flex-direction: column; gap: 10px;">
+          <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+            <input type="checkbox" id="chk-use-filename-as-cat" checked style="accent-color: var(--accent-purple); width: 16px; height: 16px;">
+            <span style="font-size: 13px; color: var(--text-primary); font-weight: 500;">
+              🏷️ 将 TXT 文件名作为独立分类标签
+            </span>
+            <span style="font-size: 12px; color: var(--text-muted);">(如「第一章.txt」中的台词将自动归类为「第一章」，方便按章检索)</span>
+          </label>
+
+          <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+            <input type="checkbox" id="chk-clean-txt-speaker" checked style="accent-color: var(--accent-purple); width: 16px; height: 16px;">
+            <span style="font-size: 13px; color: var(--text-primary); font-weight: 500;">
+              🧹 智能清洗说话人前缀
+            </span>
+            <span style="font-size: 12px; color: var(--text-muted);">(自动去除行首的 "祀："、"祀:"、"【祀】"、"祀> " 等发言人标签)</span>
+          </label>
+
+          <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+            <input type="checkbox" id="chk-filter-short-lines" checked style="accent-color: var(--accent-purple); width: 16px; height: 16px;">
+            <span style="font-size: 13px; color: var(--text-primary); font-weight: 500;">
+              ✂️ 过滤空行与纯标点噪音
+            </span>
+            <span style="font-size: 12px; color: var(--text-muted);">(跳过纯符号、空白或仅1个字符的无意义碎句)</span>
+          </label>
+        </div>
+
+        <!-- 实时解析预览区域 -->
+        <div id="txt-preview-wrap" style="display: none;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+            <span style="font-size: 12px; color: var(--text-secondary); font-weight: 600;">👀 导入台词切片预览 (前 20 句)：</span>
+            <span style="font-size: 12px; color: var(--accent-cyan); font-weight: 600;" id="txt-preview-total-badge">共计 0 句</span>
+          </div>
+          <div id="txt-preview-box" style="background: var(--bg-dark); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 12px 14px; max-height: 180px; overflow-y: auto; font-size: 12.5px; line-height: 1.6; font-family: monospace;"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary modal-close-btn" data-close="modal-import-txt">取消</button>
+        <button type="button" class="btn btn-accent" id="btn-submit-txt-import" disabled>
+          🚀 确认导入 (0 句)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗：录入情境记忆 -->
+  <div class="modal-backdrop" id="modal-add-memory">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>🧠 录入情境记忆切片</h3>
+        <button class="modal-close" data-close="modal-add-memory">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>互动用户 ID / QQ号</label>
+          <input type="text" id="mem-user-input" class="studio-input" value="default_user">
+        </div>
+        <div class="form-group">
+          <label>记忆摘要事件 <span class="required">*</span></label>
+          <input type="text" id="mem-summary-input" class="studio-input" placeholder="例如：抽屉里有烫伤膏，上次做饭不小心被油溅到过">
+        </div>
+        <div class="form-group">
+          <label>角色的主观心声或感受</label>
+          <input type="text" id="mem-thought-input" class="studio-input" placeholder="例如：笨手笨脚的人类，真让人操心">
+        </div>
+        <div class="form-row">
+          <div class="form-group flex-1">
+            <label>重要度系数 (0.5 ~ 2.0)</label>
+            <input type="number" id="mem-importance-input" class="studio-input" value="1.0" step="0.1" min="0.5" max="3.0">
+          </div>
+          <div class="form-group flex-1">
+            <label>是否锁定为永久记忆</label>
+            <div class="checkbox-wrap mt-2">
+              <label><input type="checkbox" id="mem-permanent-input"> 🔒 锁定为永久事实 (永不衰减)</label>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-close-btn" data-close="modal-add-memory">取消</button>
+        <button class="btn btn-primary" id="btn-submit-memory">保存并异步生成向量</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗：群聊专属绑定 -->
+  <div class="modal-backdrop" id="modal-add-binding">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>🌐 添加群聊专属角色绑定</h3>
+        <button class="modal-close" data-close="modal-add-binding">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>会话目标 ID (如 QQ群号 12345678) <span class="required">*</span></label>
+          <input type="text" id="bind-session-id" class="studio-input" placeholder="例如：88888888">
+        </div>
+        <div class="form-group">
+          <label>专属角色</label>
+          <select id="bind-char-select" class="studio-select"></select>
+        </div>
+        <div class="form-group">
+          <label>群内自定义个性昵称 (选填)</label>
+          <input type="text" id="bind-nickname" class="studio-input" placeholder="例如：群里的吉祥物肥鱼">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-close-btn" data-close="modal-add-binding">取消</button>
+        <button class="btn btn-primary" id="btn-submit-binding">确认绑定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗：创建新角色 -->
+  <div class="modal-backdrop" id="modal-create-character">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>✨ 创建全新角色</h3>
+        <button class="modal-close" data-close="modal-create-character">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>角色姓名 <span class="required">*</span></label>
+          <input type="text" id="new-char-name" class="studio-input" placeholder="例如：派蒙、可莉、胡桃、甘雨...">
+        </div>
+        <div class="form-group">
+          <label>角色身份 / 头衔简述</label>
+          <input type="text" id="new-char-desc" class="studio-input" placeholder="例如：最好的向导与应急食品、活泼开朗的小精灵">
+        </div>
+        <div class="form-row">
+          <div class="form-group flex-1">
+            <label>自称 (多个用逗号隔开)</label>
+            <input type="text" id="new-char-self" class="studio-input" value="我" placeholder="我,本喵,咱">
+          </div>
+          <div class="form-group flex-1">
+            <label>称呼用户 (多个用逗号隔开)</label>
+            <input type="text" id="new-char-user" class="studio-input" value="你" placeholder="你,旅行者,主人">
+          </div>
+        </div>
+        <div class="form-group">
+          <label>初始性格倾向模版</label>
+          <select id="new-char-preset" class="studio-select">
+            <option value="lively" selected>活泼元气型 (高活泼 90%、高生活感 80%、低傲娇 30%)</option>
+            <option value="tsundere">傲娇炸毛型 (高傲娇 80%、高毒舌 65%、活泼 70%)</option>
+            <option value="chill">慵懒高冷型 (低活泼 25%、高毒舌 70%、高生活感 75%)</option>
+            <option value="gentle">温柔治愈型 (低毒舌 10%、高共情、活泼 60%)</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-close-btn" data-close="modal-create-character">取消</button>
+        <button class="btn btn-primary" id="btn-submit-create-char">确认创建角色</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗：单条添加经典台词 -->
+  <div class="modal-backdrop" id="modal-add-single-line">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>💬 添加单条经典台词</h3>
+        <button class="modal-close" data-close="modal-add-single-line">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>台词分类</label>
+          <select id="single-line-cat" class="studio-select">
+            <option value="story" selected>📖 剧情原话 / 经典台词 (推荐)</option>
+            <option value="daily">☕ 日常闲聊</option>
+            <option value="tsundere">💢 傲娇炸毛</option>
+            <option value="work">💼 打工摸鱼</option>
+            <option value="late_night">🌙 深夜瞌睡</option>
+            <option value="inner_voice">💭 内心独白</option>
+            <option value="custom">✏️ 自定义分类标签...</option>
+          </select>
+        </div>
+        <div class="form-group" id="single-line-cat-custom-wrap" style="display:none;">
+          <label>自定义分类名称 (如：羁绊对话、高光剧情)</label>
+          <input type="text" id="single-line-cat-custom" class="studio-input" placeholder="例如：羁绊对话">
+        </div>
+        <div class="form-group">
+          <label>台词文本 <span class="required">*</span></label>
+          <textarea id="single-line-text" class="studio-textarea" rows="3" placeholder="例如：前面的区域，以后再来探索吧！"></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-close-btn" data-close="modal-add-single-line">取消</button>
+        <button class="btn btn-primary" id="btn-submit-single-line">确认添加</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗：通用确认对话框 -->
+  <div class="modal-backdrop" id="modal-confirm-dialog">
+    <div class="modal-dialog" style="max-width: 440px;">
+      <div class="modal-header">
+        <h3 id="confirm-dialog-title">⚠️ 操作确认</h3>
+        <button class="modal-close" id="btn-confirm-dialog-x">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-dialog-msg" style="color: var(--text-secondary); line-height: 1.6; margin: 0;"></p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="btn-confirm-dialog-cancel">取消</button>
+        <button class="btn btn-danger" id="btn-confirm-dialog-ok">确认删除</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗：添加白名单条目 -->
+  <div class="modal-backdrop" id="modal-add-whitelist">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>📋 添加授权白名单</h3>
+        <button class="modal-close" data-close="modal-add-whitelist">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>目标 ID (QQ号 或 群号) <span class="required">*</span></label>
+          <input type="text" id="wl-target-id" class="studio-input" placeholder="例如：123456789">
+        </div>
+        <div class="form-group">
+          <label>目标类型</label>
+          <select id="wl-target-type" class="studio-select">
+            <option value="user">个人用户 (QQ号)</option>
+            <option value="group">QQ 群聊 (群号)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>备注说明</label>
+          <input type="text" id="wl-remark" class="studio-input" placeholder="例如：核心内测群 / 密友">
+        </div>
+        <div class="form-group">
+          <label>开放权限细粒度配置</label>
+          <div class="perm-checkbox-group mt-2">
+            <label class="perm-checkbox-label">
+              <input type="checkbox" id="wl-allow-chat" checked> 💬 允许正常聊天
+            </label>
+            <label class="perm-checkbox-label">
+              <input type="checkbox" id="wl-allow-commands" checked> ⚡ 允许快捷指令
+            </label>
+            <label class="perm-checkbox-label">
+              <input type="checkbox" id="wl-allow-proactive" checked> 🎲 允许主动搭讪
+            </label>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-close-btn" data-close="modal-add-whitelist">取消</button>
+        <button class="btn btn-primary" id="btn-submit-whitelist">确认添加白名单</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗：添加黑名单条目 -->
+  <div class="modal-backdrop" id="modal-add-blacklist">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>🚫 添加拦截黑名单</h3>
+        <button class="modal-close" data-close="modal-add-blacklist">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>目标 ID (QQ号 或 机器人) <span class="required">*</span></label>
+          <input type="text" id="bl-target-id" class="studio-input" placeholder="例如：2854196310 (群管家/小冰/广告机)">
+        </div>
+        <div class="form-group">
+          <label>目标类型</label>
+          <select id="bl-target-type" class="studio-select">
+            <option value="user">个人 / 机器人 QQ</option>
+            <option value="group">封禁整个群聊</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>拉黑原因 / 备注</label>
+          <input type="text" id="bl-remark" class="studio-input" placeholder="例如：群管家Bot（防止互掐）/ 广告机">
+        </div>
+        <p class="field-hint" style="color:var(--accent-rose)">拉黑后，该目标发送的任何消息或 @ 提及，机器人均会彻底静默忽略，绝不触发任何响应。</p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-close-btn" data-close="modal-add-blacklist">取消</button>
+        <button class="btn btn-danger" id="btn-submit-blacklist">确认拉黑</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗：添加避坑铁律与红线 -->
+  <div class="modal-backdrop" id="modal-add-correction">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>🛑 录入避坑铁律与行为红线</h3>
+        <button class="modal-close" data-close="modal-add-correction">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>纠偏意见 / 行为红线禁令 <span class="required">*</span></label>
+          <textarea id="corr-human-feedback" class="studio-textarea" rows="2" placeholder="例如：绝对严禁说对不起或抱歉；绝不能推荐长篇大论"></textarea>
+          <p class="field-hint">大模型在生成回复时将强制遵从该禁令，违反即扣分。</p>
+        </div>
+        <div class="form-group">
+          <label>触发前置场景 / 场景关键词 (可选)</label>
+          <input type="text" id="corr-scene-trigger" class="studio-input" placeholder="例如：用户批评时 / 被问及工作时">
+        </div>
+        <div class="form-group">
+          <label>错误的反面典型回复 (可选)</label>
+          <input type="text" id="corr-bad-reply" class="studio-input" placeholder="例如：非常抱歉给您带来不便...">
+        </div>
+        <div class="form-group">
+          <label>推荐的正向示范语气 (可选)</label>
+          <input type="text" id="corr-good-example" class="studio-input" placeholder="例如：哼，多大点事，本鱼知道了就是！">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-close-btn" data-close="modal-add-correction">取消</button>
+        <button class="btn btn-primary" id="btn-submit-correction">确认录入知识库</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗：添加快捷关键词规则 -->
+  <div class="modal-backdrop" id="modal-add-keyword">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>🔑 添加快捷关键词自动回复</h3>
+        <button class="modal-close" data-close="modal-add-keyword">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>触发关键词 <span class="required">*</span></label>
+          <input type="text" id="kw-input-keyword" class="studio-input" placeholder="例如：菜单 / 早安 / 咕噜噜">
+        </div>
+        <div class="form-group">
+          <label>匹配模式</label>
+          <select id="kw-input-mode" class="studio-select">
+            <option value="exact">精确匹配 (用户发言完全一致)</option>
+            <option value="fuzzy">模糊包含 (用户发言包含该词)</option>
+            <option value="regex">正则表达式匹配</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>预设回复文案 (每行一条，多条将随机挑选一条回复) <span class="required">*</span></label>
+          <textarea id="kw-input-responses" class="studio-textarea" rows="4" placeholder="早上好！今天也是元气满满的一天~&#10;早安人类，本鱼还没睡醒呢..."></textarea>
+          <p class="field-hint">无需大模型生成，命中后直接秒回，零延迟、零 Token 消耗。</p>
+        </div>
+        <label class="switch-label mt-2">
+          <span class="switch-toggle">
+            <input type="checkbox" id="kw-input-enabled" checked>
+            <span class="switch-slider"></span>
+          </span>
+          <span>启用此规则</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-close-btn" data-close="modal-add-keyword">取消</button>
+        <button class="btn btn-primary" id="btn-submit-keyword">确认保存规则</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗：测试表情包与图片识图解析 -->
+  <div class="modal-backdrop" id="modal-test-vision">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>🧪 测试表情包与图片识图解析</h3>
+        <button class="modal-close" data-close="modal-test-vision">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="field-hint" style="margin-top:0;">
+          上传或粘贴一张表情包/图片，实时测试视觉模型如何理解并将其转述为文本描述：
+        </p>
+        <div class="upload-dropzone" id="vision-test-dropzone" style="border: 2px dashed var(--accent-cyan); border-radius: var(--radius-md); padding: 24px; text-align: center; cursor: pointer; background: rgba(56, 189, 248, 0.04); margin-bottom: 12px;">
+          <input type="file" id="vision-test-file-input" accept="image/*" style="display:none;">
+          <div id="vision-test-upload-prompt">
+            <span style="font-size:32px;">🖼️</span>
+            <p style="margin:8px 0 4px; font-weight:600;">点击上传或拖拽表情包到此处</p>
+            <p class="field-hint" style="margin:0;">支持 PNG / JPG / GIF / WebP 格式</p>
+          </div>
+          <div id="vision-test-preview-box" style="display:none;">
+            <img id="vision-test-preview-img" src="" alt="预览" style="max-height:160px; max-width:100%; border-radius:6px; box-shadow:var(--shadow-sm);">
+            <p id="vision-test-img-info" style="font-size:12px; color:var(--text-secondary); margin-top:6px;"></p>
+          </div>
+        </div>
+        <div id="vision-test-result-box" style="display:none; padding:12px; background:rgba(0,0,0,0.3); border-radius:6px; border-left:3px solid var(--accent-cyan);">
+          <div style="font-size:12px; color:var(--accent-cyan); font-weight:600; margin-bottom:4px;">✨ 视觉模型解析结果：</div>
+          <div id="vision-test-result-text" style="font-size:14px; line-height:1.5; color:var(--text-primary);"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-close-btn" data-close="modal-test-vision">关闭</button>
+        <button class="btn btn-primary" id="btn-run-vision-test" disabled>🚀 开始测试解析</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗：📤 批量上传表情包资产 -->
+  <div class="modal-backdrop" id="modal-upload-emoji">
+    <div class="modal-dialog modal-dialog-lg" style="max-width: 640px;">
+      <div class="modal-header">
+        <h3>📤 批量上传表情包资产</h3>
+        <button class="modal-close" data-close="modal-upload-emoji">&times;</button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:16px;">
+        <p class="field-hint" style="margin:0;">
+          为当前编辑角色添加专属表情包。支持多选与批量拖拽，格式支持 <strong>GIF 动图</strong>、<strong>PNG</strong>、<strong>JPG/JPEG</strong>、<strong>WebP</strong>。
+        </p>
+
+        <!-- 独立隐藏文件输入控件 (独立于 dropzone 外部，避免事件冒泡互锁) -->
+        <input type="file" id="input-emoji-files" multiple accept="image/png,image/jpeg,image/gif,image/webp" style="display: none;">
+
+        <!-- 拖拽上传与点击选择区域 -->
+        <div id="emoji-dropzone" style="border: 2px dashed rgba(59, 130, 246, 0.4); background: rgba(59, 130, 246, 0.04); border-radius: 12px; padding: 24px; text-align: center; cursor: pointer; transition: all 0.2s ease;">
+          <span style="font-size: 38px;">🖼️</span>
+          <p style="margin: 8px 0 4px; font-weight: 600; font-size: 15px; color: var(--text-primary);">
+            点击选择表情包图片 或 将文件直接拖拽到此处
+          </p>
+          <p class="field-hint" style="margin:0;">支持批量框选多张图片，支持 GIF 动图 / PNG / JPG / WebP</p>
+          <div style="margin-top: 12px;">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-browse-emoji-inner">
+              📂 打开文件系统选择
+            </button>
+          </div>
+        </div>
+
+        <!-- 待上传文件缩略图列表 -->
+        <div id="emoji-previews-container" style="display: none;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 8px;">
+            <label style="font-weight: 600; font-size: 13px; color: var(--text-primary);">
+              已就绪文件 (<span id="emoji-file-count">0</span> 张)：
+            </label>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-clear-emoji-files" style="padding: 2px 8px; font-size: 11px;">清空重选</button>
+          </div>
+          <div id="emoji-preview-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 8px; max-height: 160px; overflow-y: auto; padding: 8px; background: rgba(0,0,0,0.25); border-radius: 8px;">
+          </div>
+        </div>
+
+        <!-- 情绪与关键词设置 -->
+        <div class="form-row">
+          <div class="form-group flex-1">
+            <label>情绪分类标签 (Mood Tag) <span class="required">*</span></label>
+            <select id="select-emoji-mood" class="studio-select" style="width: 100%;">
+              <option value="neutral">日常 / 通用默认 (neutral)</option>
+              <option value="happy">开心 / 得意 / 撒娇 (happy)</option>
+              <option value="tsundere">傲娇 / 嘴硬 / 嫌弃 (tsundere)</option>
+              <option value="angry">生气 / 炸毛 / 愤怒 (angry)</option>
+              <option value="lazy">摸鱼 / 摆烂 / 困倦 (lazy)</option>
+              <option value="shy">害羞 / 脸红 / 不好意思 (shy)</option>
+              <option value="sad">委屈 / 哭哭 / 难过 (sad)</option>
+            </select>
+          </div>
+          <div class="form-group flex-1">
+            <label>绑定触发关键词 (可选，逗号隔开)</label>
+            <input type="text" id="input-emoji-keywords" class="studio-input" placeholder="如：摸鱼, 吐泡泡, 笨蛋">
+          </div>
+        </div>
+
+        <!-- 进度条与状态文案 -->
+        <div id="emoji-upload-status" style="display:none; font-size: 13px; color: var(--accent-cyan); text-align: center; font-weight: 600;">
+          ⏳ 正在上传中 (0/0)...
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-close-btn" data-close="modal-upload-emoji">取消</button>
+        <button class="btn btn-primary" id="btn-submit-upload-emoji" disabled>🚀 开始上传</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: 手动测试 AI 生成表情包 -->
+  <div class="modal-backdrop" id="modal-test-emoji-gen" style="display:none;">
+    <div class="modal-box" style="max-width:560px;">
+      <div class="modal-header">
+        <h3 style="display:flex; align-items:center; gap:8px;">
+          <span>✨</span> 手动测试 AI 生成表情包
+        </h3>
+        <button class="modal-close-btn" data-close="modal-test-emoji-gen">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>当前测试角色</label>
+          <input type="text" id="test-gen-char-name" class="studio-input" readonly value="祀" style="opacity:0.8;">
+        </div>
+        <div class="form-group">
+          <label>模拟情绪与表情神态</label>
+          <select id="test-gen-mood" class="studio-select">
+            <option value="tsundere">傲娇嘴硬 (tsundere) - 脸红轻哼气鼓鼓</option>
+            <option value="shy">害羞脸薄 (shy) - 双手捂脸冒热气</option>
+            <option value="happy">开心欢快 (happy) - 眉开眼笑举双手</option>
+            <option value="wronged">委屈心塞 (wronged) - 眼含泪花咬手帕</option>
+            <option value="touched">感动心软 (touched) - 双手合十温柔微笑</option>
+            <option value="alert">警惕怀疑 (alert) - 豆豆眼打量提防</option>
+            <option value="chill">慵懒摸鱼 (chill) - 趴着发呆打哈欠</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>模拟台词配字氛围 (可选)</label>
+          <input type="text" id="test-gen-dialogue" class="studio-input" placeholder="如：哼，这回算你识相！">
+        </div>
+        <div class="form-group">
+          <label>自定义生图提示词补充 (可选，留空则自动按人设拼装)</label>
+          <input type="text" id="test-gen-custom-prompt" class="studio-input" placeholder="可在此覆盖或追加英文提示词...">
+        </div>
+        <div id="test-gen-result-box" style="display:none; margin-top:12px; padding:12px; border-radius:8px; background:rgba(0,0,0,0.3); text-align:center;">
+          <div id="test-gen-status" style="font-size:13px; color:var(--accent-cyan); margin-bottom:8px;">⏳ 正在调用生图模型绘制中...</div>
+          <img id="test-gen-img" src="" style="max-width:200px; max-height:200px; border-radius:8px; display:none; margin:0 auto; box-shadow:0 4px 12px rgba(0,0,0,0.5);">
+          <div id="test-gen-hint" style="font-size:12px; color:var(--accent-emerald); margin-top:6px; display:none;">✅ 生成成功并已自动加入表情包库！</div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-close-btn" data-close="modal-test-emoji-gen">关闭</button>
+        <button class="btn btn-primary" id="btn-submit-test-emoji-gen">🎨 立即生成</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+  <script src="/api/plugin/page/bridge-sdk.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
