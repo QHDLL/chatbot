@@ -5,11 +5,13 @@ QQ AI 角色伴侣系统 — 主入口
 - 自动检测并拉起 NapCat (QQ 端)
 """
 
+import os
 import sys
 import asyncio
 import logging
 import subprocess
 from pathlib import Path
+from typing import Optional
 from contextlib import asynccontextmanager
 import uvicorn
 from fastapi import FastAPI
@@ -32,8 +34,60 @@ logging.basicConfig(
 )
 logger = logging.getLogger("chatbot.main")
 
-NAPCAT_DIR = Path(r"E:\softwares\NapCat\NapCat.52230.Shell")
-NAPCAT_BAT = NAPCAT_DIR / "napcat.bat"
+def _find_napcat_bat() -> Optional[Path]:
+    """按优先级自动探测本机 NapCat 启动脚本，不依赖固定绝对路径"""
+    # 1. config.json 中手动配置的路径
+    cfg_path = (config.get("bot", "napcat_bat") or "").strip().strip('"')
+    if cfg_path:
+        p = Path(cfg_path)
+        if p.is_file():
+            return p
+        if p.is_dir() and (p / "napcat.bat").is_file():
+            return p / "napcat.bat"
+
+    # 2. 环境变量 NAPCAT_BAT / NAPCAT_DIR
+    env_bat = (os.environ.get("NAPCAT_BAT") or "").strip().strip('"')
+    if env_bat and Path(env_bat).is_file():
+        return Path(env_bat)
+    env_dir = (os.environ.get("NAPCAT_DIR") or "").strip().strip('"')
+    if env_dir and (Path(env_dir) / "napcat.bat").is_file():
+        return Path(env_dir) / "napcat.bat"
+
+    # 3. 项目根目录 .env.local
+    root_dir = Path(__file__).resolve().parent.parent
+    env_local = root_dir / ".env.local"
+    if env_local.is_file():
+        for raw_line in env_local.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            if k.strip() == "NAPCAT_BAT":
+                candidate = Path(v.strip().strip('"'))
+                if candidate.is_file():
+                    return candidate
+
+    # 4. 自动搜索常见目录（项目同级目录及常见盘符）
+    search_roots = [
+        root_dir / "NapCat",
+        root_dir.parent / "NapCat",
+        Path("C:/NapCat"),
+        Path("D:/NapCat"),
+        Path("E:/NapCat"),
+        Path("C:/softwares/NapCat"),
+        Path("D:/softwares/NapCat"),
+        Path("E:/softwares/NapCat"),
+    ]
+    for base in search_roots:
+        if not base.exists():
+            continue
+        direct = base / "napcat.bat"
+        if direct.is_file():
+            return direct
+        for sub in sorted(base.glob("NapCat*"), reverse=True):
+            if sub.is_dir() and (sub / "napcat.bat").is_file():
+                return sub / "napcat.bat"
+    return None
 
 
 def launch_napcat_if_needed():
@@ -49,19 +103,20 @@ def launch_napcat_if_needed():
     except Exception as exc:
         logger.warning(f"检查 NapCat 状态出错: {exc}")
 
-    if NAPCAT_BAT.exists():
-        logger.info("正在自动启动 NapCat (QQ 机器人端)...")
+    napcat_bat = _find_napcat_bat()
+    if napcat_bat and napcat_bat.exists():
+        logger.info(f"正在自动启动 NapCat (QQ 机器人端): {napcat_bat}")
         try:
             subprocess.Popen(
-                ["cmd.exe", "/c", str(NAPCAT_BAT)],
-                cwd=str(NAPCAT_DIR),
+                ["cmd.exe", "/c", str(napcat_bat)],
+                cwd=str(napcat_bat.parent),
                 creationflags=subprocess.CREATE_NEW_CONSOLE
             )
             logger.info("已拉起 NapCat 独立窗口 (未登录时请在该窗口扫码)")
         except Exception as exc:
-            logger.error(f"拉起 NapCat 失败: {exc}，请手动双击 {NAPCAT_BAT}")
+            logger.error(f"拉起 NapCat 失败: {exc}，请手动双击 {napcat_bat}")
     else:
-        logger.warning(f"未找到 NapCat 启动文件: {NAPCAT_BAT}")
+        logger.info("未自动检测到 NapCat，可手动启动 NapCat 或在 .env.local 中设置 NAPCAT_BAT")
 
 
 def first_run_setup():

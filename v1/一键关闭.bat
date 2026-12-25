@@ -1,3 +1,2 @@
 @echo off
-chcp 65001 >nul
-"E:\softwares\Anaconda\python.exe" "%~dp0stop.py"
+call "%~dp0..\一键关闭.bat" %*

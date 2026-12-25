@@ -34,6 +34,7 @@ DEFAULT_CONFIG = {
     },
     "bot": {
         "ws_url": "ws://localhost:3001",
+        "napcat_bat": "",
         "group_trigger_mode": "both",
         "group_trigger_keyword": "#ai",
         "group_trigger_keywords": ["#ai", "小Q", "机器人"],

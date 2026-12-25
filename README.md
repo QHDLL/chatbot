@@ -37,6 +37,7 @@ e:/chatbot/
 
 ## 🚀 快速使用
 
-- **启动**：双击根目录 [`一键启动.bat`](file:///e:/chatbot/一键启动.bat)，自动拉起 NapCat 并启动控制面板（默认 `http://localhost:8080`）。
-- **关闭**：双击根目录 [`一键关闭.bat`](file:///e:/chatbot/一键关闭.bat)，安全清理机器人服务端（端口 8080）与 NapCat 进程，不影响日常主号 QQ。
+- **开箱即用**：直接双击根目录 [`一键启动.bat`](file:///e:/chatbot/一键启动.bat)，脚本会自动探测本机 Python（虚拟环境 / 系统 PATH / `py -3` / Conda），缺失依赖时自动安装 `v1/requirements.txt`，并自动探测拉起 NapCat 与控制面板（默认 `http://localhost:8080`）。
+- **自定义路径（可选）**：若本机 Python 或 NapCat 安装在非标准路径，可复制 [`.env.local.example`](file:///e:/chatbot/.env.local.example) 为 `.env.local` 并填写 `PYTHON_EXE` / `NAPCAT_BAT`（`.env.local` 已被 `.gitignore` 忽略，不会上传到仓库）。
+- **安全关闭**：双击根目录 [`一键关闭.bat`](file:///e:/chatbot/一键关闭.bat)，安全清理机器人服务端（端口 8080）与 NapCat 进程，不影响日常主号 QQ。
 - **详细文档**：参阅 [`v1/README.md`](file:///e:/chatbot/v1/README.md) 与 [`docs/`](file:///e:/chatbot/docs/) 目录。

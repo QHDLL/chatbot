@@ -15,7 +15,6 @@ logger = logging.getLogger("chatbot.db")
 
 DB_DIR = Path(__file__).resolve().parent.parent / "data"
 DB_PATH = DB_DIR / "studio.db"
-OLD_STUDIO_DB = Path(r"E:\chatbot\v2\AstrBot\data\plugins\astrbot_plugin_character_studio\data\studio.db")
 
 INIT_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS characters (
@@ -172,56 +171,3 @@ async def init_db():
     async with get_connection() as conn:
         await conn.executescript(INIT_SCHEMA_SQL)
         await conn.commit()
-
-        # 检查是否需要自动从旧版 studio.db 迁移数据
-        cursor = await conn.execute("SELECT COUNT(*) FROM characters")
-        count = (await cursor.fetchone())[0]
-
-        if count == 0 and OLD_STUDIO_DB.exists():
-            await _migrate_from_studio_db(conn)
-
-
-async def _migrate_from_studio_db(conn: aiosqlite.Connection):
-    """从旧版 studio.db 自动导入历史角色和台词语料"""
-    logger.info("检测到新库暂无角色，正在从 studio.db 自动迁移角色与剧情台词语料...")
-    try:
-        import sqlite3
-        old_conn = sqlite3.connect(OLD_STUDIO_DB)
-        old_conn.row_factory = sqlite3.Row
-        old_cursor = old_conn.cursor()
-
-        # 1. 迁移角色
-        old_cursor.execute("SELECT * FROM characters")
-        chars = old_cursor.fetchall()
-        for c in chars:
-            c_dict = dict(c)
-            keys = [k for k in c_dict.keys() if k in (
-                "id", "name", "avatar", "description", "self_names", "user_names",
-                "persona_system", "sliders", "max_sentence_len", "catchphrases",
-                "forbidden_words", "token_threshold_energetic", "token_threshold_exhausted",
-                "sleep_start", "sleep_end", "fallback_lines", "is_global_default",
-                "master_persona_system", "master_self_names", "master_user_names",
-                "master_sliders", "enable_master_persona", "group_trigger_mode",
-                "group_trigger_keywords", "max_memory_rounds", "reply_throttle_seconds",
-                "group_quote_reply", "friend_buffer_seconds", "enable_multi_message",
-                "split_max_chars", "max_split_messages", "split_delay_seconds"
-            )]
-            cols = ", ".join(keys)
-            placeholders = ", ".join(f":{k}" for k in keys)
-            await conn.execute(f"INSERT OR REPLACE INTO characters ({cols}) VALUES ({placeholders})", c_dict)
-
-        # 2. 迁移台词语料
-        old_cursor.execute("SELECT * FROM character_lines")
-        lines = old_cursor.fetchall()
-        for l in lines:
-            l_dict = dict(l)
-            await conn.execute(
-                "INSERT INTO character_lines (character_id, category, content, weight) VALUES (?, ?, ?, ?)",
-                (l_dict["character_id"], l_dict.get("category", "daily"), l_dict["content"], l_dict.get("weight", 1.0))
-            )
-
-        await conn.commit()
-        old_conn.close()
-        logger.info(f"✅ 成功无损迁移 {len(chars)} 个角色与 {len(lines)} 条剧情台词语料！")
-    except Exception as e:
-        logger.warning(f"数据迁移跳过或发生异常: {e}")
