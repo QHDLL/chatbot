@@ -4,6 +4,9 @@ Endfield-MCP/
 
 # 敏感配置、密钥与运行数据（严禁上传）
 .env.local
+NapCat/
+napcat_setup/_tmp/
+napcat_setup/QQ.exe
 v1/data/config.json
 v1/data/master.lock
 v1/data/*.db

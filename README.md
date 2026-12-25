@@ -29,7 +29,9 @@ e:/chatbot/
 │   ├── 一键启动.bat       # 转发调用根目录一键启动
 │   └── 一键关闭.bat       # 转发调用根目录一键关闭
 │
+├── napcat_setup/         # NapCat 原生离线内核（不含 QQ 本体，供新电脑一键安装）
 ├── .env.local.example    # 本地路径覆盖配置模板（可复制为 .env.local）
+├── 安装NapCat.bat         # 新电脑一键安装 NapCat（从腾讯官方拉取 QQ + 组装本地 NapCat）
 ├── 一键启动.bat           # 跨机一键启动（自动检测 Python、补装依赖、联动 NapCat）
 ├── 一键关闭.bat           # 跨机安全关闭（仅清理 8080/3001 与 NapCat，不影响主号 QQ）
 └── 启动NapCat.bat         # 单独探测并拉起 NapCat
@@ -47,13 +49,11 @@ e:/chatbot/
 | **NapCat（OneBot v11）** | **QQ 完整功能必需** | 对接 QQ 协议端；不装也能正常启动 Web 控制面板和网页试聊，但无法收发 QQ 消息 |
 | **Ollama + `bge-m3`** | 可选 | 开启双擎语义向量记忆；未安装时自动无缝降级为关键词半衰期记忆 |
 
-### 2. 配置 QQ 协议端（解锁 QQ 完整功能）
-本项目基于标准 **OneBot v11 正向 WebSocket** 协议通信，支持任意兼容 OneBot v11 的协议端（如 NapCat 历史版本、LLOneBot、Lagrange 等；注：原 `NapNeko/NapCatQQ` 仓库已清空 Release，请使用已有本地备份或其他合规 OneBot v11 协议端）：
-1. 启动协议端并使用 **QQ 小号**扫码登录。
-2. 在协议端配置中开启 **OneBot v11 正向 WebSocket 服务**，默认监听 `ws://localhost:3001`（若修改了端口，需在控制面板同步修改 `ws_url`）。
-3. **可选联动启动（若使用 NapCat Shell）**：
-   - 将 NapCat 放在常见目录（如 `C:\NapCat`、`D:\NapCat`、`E:\NapCat` 或项目同级 `NapCat\`）时，启动脚本会自动识别并拉起；
-   - 若放在其他位置，可复制 [`.env.local.example`](file:///e:/chatbot/.env.local.example) 为 `.env.local`，填写 `NAPCAT_BAT=你的路径\napcat.bat`（`.env.local` 已被 `.gitignore` 忽略，不会提交到 Git）。
+### 2. 一键安装并配置 NapCat（解锁 QQ 完整功能）
+仓库已内置纯净版 `napcat_setup/`（不含 QQ 大文件与任何个人隐私）：
+1. **自动安装**：在新电脑上双击根目录 [`安装NapCat.bat`](file:///e:/chatbot/安装NapCat.bat)，脚本会自动从腾讯官网下载最新 64 位 NTQQ 安装包并与内置 `NapCat.Shell.zip` 组装到项目目录 `NapCat/`（该目录已被 `.gitignore` 忽略，不会上传）。
+2. **扫码与开启 WebSocket**：安装完成后双击 [`一键启动.bat`](file:///e:/chatbot/一键启动.bat) 会自动拉起 NapCat，在弹出的窗口中用 **QQ 小号**扫码登录，并开启 **OneBot v11 正向 WebSocket**（默认 `ws://localhost:3001`）。
+3. **已有 NapCat 的电脑**：若本机已有现成 NapCat，无需重复安装，可将其放到 `C/D/E:\NapCat` 或复制 [`.env.local.example`](file:///e:/chatbot/.env.local.example) 为 `.env.local` 填写 `NAPCAT_BAT=你的路径\napcat.bat`。
 
 ### 3. 可选：配置本地 Ollama 双擎记忆
 如需开启高维语义向量召回，安装 [Ollama](https://ollama.com/) 后执行：
