@@ -200,19 +200,21 @@ def copy_installed_qq(src_dir: Path, dst_dir: Path):
         chosen_ver = max(ver_dirs, key=lambda d: d.stat().st_mtime)
 
     print(f"  选中本机 QQ 版本: {chosen_ver.name}")
-    # 复制 versions/*.json
-    for jf in src_versions.glob("*.json"):
-        shutil.copy2(jf, dst_versions / jf.name)
-    # 修正 config.json 中的 curVersion 指向选中的版本
-    dst_cfg = dst_versions / "config.json"
-    if dst_cfg.is_file():
-        try:
-            c = json.loads(dst_cfg.read_text(encoding="utf-8", errors="ignore"))
-            c["curVersion"] = chosen_ver.name
-            c["baseVersion"] = chosen_ver.name
-            dst_cfg.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
-        except Exception:
-            pass
+    # 按 NapCat Shell 标准格式重写干净的 versions/config.json
+    # 避免原 QQ 的 readyVersion / prevVersion / 旧 buildId 触发“文件已损坏，请重新安装QQ”
+    build_id = chosen_ver.name.rsplit("-", 1)[-1] if "-" in chosen_ver.name else ""
+    clean_cfg = {
+        "baseVersion": chosen_ver.name,
+        "curVersion": chosen_ver.name,
+        "prevVersion": "",
+        "onErrorVersions": [],
+        "buildId": build_id,
+        "unzipRetryCount": 0,
+    }
+    (dst_versions / "config.json").write_text(
+        json.dumps(clean_cfg, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
 
     dst_ver_dir = dst_versions / chosen_ver.name
     if dst_ver_dir.exists():
