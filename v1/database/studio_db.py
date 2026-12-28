@@ -1664,54 +1664,16 @@ class StudioDatabase:
         return res
 
     async def _seed_builtin_providers(self, db: aiosqlite.Connection):
-        """首次初始化默认预置服务商（仅首次执行，用户删除后重启不会复活），并兼容同步旧 config.json 的 Key"""
-        async with db.execute("SELECT value FROM global_settings WHERE key = 'llm_providers_seeded'") as cur:
-            seeded_row = await cur.fetchone()
-        if seeded_row and seeded_row[0] == "1":
-            return
-
-        now = datetime.now(timezone.utc).isoformat()
-        for item in BUILTIN_LLM_PROVIDERS:
+        """不再自动预置任何默认服务商（全部由用户按需添加）；同时清理旧版残留的空密钥预置项"""
+        async with db.execute("SELECT value FROM global_settings WHERE key = 'llm_providers_cleaned_v2'") as cur:
+            row = await cur.fetchone()
+        if not (row and row[0] == "1"):
+            await db.execute("DELETE FROM llm_providers WHERE is_builtin = 1 AND (api_key IS NULL OR api_key = '')")
+            await db.execute("UPDATE llm_providers SET is_builtin = 0")
             await db.execute(
-                """INSERT OR IGNORE INTO llm_providers (
-                    id, name, base_url, api_key, protocol, models, default_model,
-                    is_builtin, is_active, sort_order, created_at, updated_at
-                ) VALUES (?, ?, ?, '', ?, ?, ?, 1, 0, ?, ?, ?)""",
-                (
-                    item["id"],
-                    item["name"],
-                    item["base_url"],
-                    item["protocol"],
-                    json.dumps(item["models"], ensure_ascii=False),
-                    item["default_model"],
-                    item["sort_order"],
-                    now,
-                    now,
-                ),
+                "INSERT OR REPLACE INTO global_settings (key, value) VALUES ('llm_providers_cleaned_v2', '1')"
             )
-
-        # 若尚无激活服务商，检查旧 config.json 是否有已填的 api_key 并自动设为默认
-        async with db.execute("SELECT COUNT(*) FROM llm_providers WHERE is_active = 1") as cur:
-            active_cnt = (await cur.fetchone())[0]
-        if active_cnt == 0:
-            try:
-                from config import config as global_cfg
-                old_key = str(global_cfg.get("ai", "api_key") or "").strip()
-                old_url = str(global_cfg.get("ai", "api_url") or "").strip()
-                old_model = str(global_cfg.get("ai", "model") or "").strip()
-                if old_key and "deepseek" in old_url.lower():
-                    await db.execute(
-                        "UPDATE llm_providers SET api_key = ?, default_model = COALESCE(NULLIF(?, ''), default_model), is_active = 1 WHERE id = 'deepseek'",
-                        (old_key, old_model),
-                    )
-                else:
-                    await db.execute("UPDATE llm_providers SET is_active = 1 WHERE id = 'deepseek'")
-            except Exception:
-                await db.execute("UPDATE llm_providers SET is_active = 1 WHERE id = 'deepseek'")
-        await db.execute(
-            "INSERT OR REPLACE INTO global_settings (key, value) VALUES ('llm_providers_seeded', '1')"
-        )
-        await db.commit()
+            await db.commit()
 
     async def get_llm_providers(self, include_secret: bool = False) -> List[Dict[str, Any]]:
         async with aiosqlite.connect(self.db_path) as db:

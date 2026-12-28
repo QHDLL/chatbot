@@ -210,18 +210,57 @@
             <!-- 底部新增服务商面板（第三方模型提供商 / 自定义模型 API 双 Tab） -->
             <div class="provider-add-card" style="margin-bottom:14px;">
               <div class="provider-seg-tabs">
-                <button type="button" class="provider-seg-btn" id="btn-add-tab-preset" data-mode="preset">第三方模型提供商</button>
-                <button type="button" class="provider-seg-btn active" id="btn-add-tab-custom" data-mode="custom">自定义模型 API</button>
+                <button type="button" class="provider-seg-btn active" id="btn-add-tab-preset" data-mode="preset">第三方模型提供商</button>
+                <button type="button" class="provider-seg-btn" id="btn-add-tab-custom" data-mode="custom">自定义模型 API</button>
               </div>
 
-              <!-- 第三方模型提供商快捷预设区 -->
-              <div id="add-provider-preset-pane" style="display:none;">
-                <p class="provider-add-desc">点击下方常见第三方提供商快速填充默认地址与模型目录，再填入 API 密钥即可保存。</p>
-                <div class="provider-preset-grid" id="provider-preset-grid"></div>
+              <!-- 第三方模型提供商（下拉选择目录 + 填密钥 + 自定义设置 + 模型目录） -->
+              <div id="add-provider-preset-pane">
+                <p class="provider-add-desc">从内置目录中选择 DeepSeek、OpenAI、Anthropic、Kimi、硅基流动等提供商，填入其 API 密钥即可使用。</p>
+
+                <div class="provider-form-group">
+                  <label for="preset-provider-select">提供商</label>
+                  <select id="preset-provider-select" class="studio-select" style="width:100%;"></select>
+                </div>
+
+                <div class="provider-form-group">
+                  <label for="preset-provider-key">API 密钥</label>
+                  <input type="password" id="preset-provider-key" class="studio-input" placeholder="输入 API 密钥，或留空稍后填写" autocomplete="off">
+                </div>
+
+                <button type="button" class="provider-collapse-toggle" id="btn-preset-custom-toggle">
+                  <span id="preset-custom-arrow">⌄</span> 自定义设置
+                </button>
+                <div id="preset-custom-section" style="margin-top:6px;">
+                  <div class="provider-form-group">
+                    <label for="preset-provider-url">API 地址</label>
+                    <input type="text" id="preset-provider-url" class="studio-input" placeholder="提供商默认" autocomplete="off">
+                  </div>
+                </div>
+
+                <div class="provider-divider"></div>
+                <div class="provider-models-header">
+                  <div>
+                    <div style="font-size:13.5px; font-weight:600; color:var(--text-primary);">模型目录</div>
+                    <div style="font-size:12px; color:var(--text-secondary);" id="preset-models-hint">已自动加载该提供商常用模型，可自由增删或拉取</div>
+                  </div>
+                  <div class="provider-models-links">
+                    <button type="button" class="provider-link-btn" id="btn-fetch-preset-models">获取可用模型</button>
+                  </div>
+                </div>
+                <div id="preset-provider-models-list"></div>
+
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px; flex-wrap:wrap; gap:10px;">
+                  <button type="button" class="provider-btn-edit" id="btn-add-preset-model">+ 添加模型</button>
+                  <div style="display:flex; gap:10px;">
+                    <button type="button" class="provider-btn-edit" id="btn-reset-preset-form">取消</button>
+                    <button type="button" class="btn btn-primary" id="btn-save-preset-provider">💾 保存</button>
+                  </div>
+                </div>
               </div>
 
               <!-- 自定义模型 API 表单 -->
-              <div id="add-provider-custom-pane">
+              <div id="add-provider-custom-pane" style="display:none;">
                 <p class="provider-add-desc">连接中转站、自部署服务或其他兼容 OpenAI / Anthropic 协议的接口，需填写 API 地址、协议和模型。</p>
 
                 <div class="provider-form-row">
@@ -2006,6 +2045,6 @@
 
   <div id="toast-container" class="toast-container"></div>
   <script src="/api/plugin/page/bridge-sdk.js"></script>
-  <script src="app.js?v=20261228c"></script></script>
+  <script src="app.js?v=20261228d"></script></script>
 </body>
 </html>

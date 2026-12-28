@@ -120,6 +120,7 @@ const state = {
   editingProviderId: null,
   providerDrafts: {},
   newProviderModels: [{ id: "", name: "" }],
+  presetProviderModels: [],
 };
 
 // ==========================================
@@ -3670,46 +3671,124 @@ document.addEventListener("DOMContentLoaded", initApp);
 // ==========================================
 const THIRD_PARTY_PROVIDER_PRESETS = [
   {
-    id: "deepseek-alt",
-    name: "DeepSeek 备用",
+    id: "deepseek",
+    name: "DeepSeek",
     base_url: "https://api.deepseek.com/v1",
     protocol: "openai_chat",
-    model: "deepseek-chat",
+    models: [
+      { id: "deepseek-chat", name: "DeepSeek-V3 (deepseek-chat)" },
+      { id: "deepseek-reasoner", name: "DeepSeek-R1 (deepseek-reasoner)" },
+    ],
   },
   {
-    id: "zhipu",
-    name: "智谱 GLM",
-    base_url: "https://open.bigmodel.cn/api/paas/v4",
+    id: "openai",
+    name: "OpenAI",
+    base_url: "https://api.openai.com/v1",
     protocol: "openai_chat",
-    model: "glm-4-flash",
-  },
-  {
-    id: "qwen",
-    name: "通义千问 (DashScope)",
-    base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    protocol: "openai_chat",
-    model: "qwen-plus",
-  },
-  {
-    id: "openrouter",
-    name: "OpenRouter",
-    base_url: "https://openrouter.ai/api/v1",
-    protocol: "openai_chat",
-    model: "deepseek/deepseek-chat",
+    models: [
+      { id: "gpt-4o-mini", name: "GPT-4o mini" },
+      { id: "gpt-4o", name: "GPT-4o" },
+    ],
   },
   {
     id: "anthropic",
     name: "Anthropic (Claude)",
     base_url: "https://api.anthropic.com/v1",
     protocol: "anthropic",
-    model: "claude-3-5-sonnet-20241022",
+    models: [
+      { id: "claude-3-5-sonnet-20241022", name: "Claude 3.5 Sonnet" },
+      { id: "claude-3-5-haiku-20241022", name: "Claude 3.5 Haiku" },
+    ],
   },
   {
-    id: "gemini-openai",
+    id: "siliconflow",
+    name: "硅基流动 (SiliconFlow)",
+    base_url: "https://api.siliconflow.cn/v1",
+    protocol: "openai_chat",
+    models: [
+      { id: "deepseek-ai/DeepSeek-V3", name: "DeepSeek-V3" },
+      { id: "deepseek-ai/DeepSeek-R1", name: "DeepSeek-R1" },
+      { id: "Qwen/Qwen2.5-72B-Instruct", name: "Qwen2.5-72B-Instruct" },
+    ],
+  },
+  {
+    id: "moonshot",
+    name: "Kimi (Moonshot)",
+    base_url: "https://api.moonshot.cn/v1",
+    protocol: "openai_chat",
+    models: [
+      { id: "moonshot-v1-8k", name: "Moonshot v1 8K" },
+      { id: "moonshot-v1-32k", name: "Moonshot v1 32K" },
+    ],
+  },
+  {
+    id: "zhipu",
+    name: "智谱 GLM",
+    base_url: "https://open.bigmodel.cn/api/paas/v4",
+    protocol: "openai_chat",
+    models: [
+      { id: "glm-4-flash", name: "GLM-4-Flash" },
+      { id: "glm-4-plus", name: "GLM-4-Plus" },
+    ],
+  },
+  {
+    id: "qwen",
+    name: "通义千问 (DashScope)",
+    base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    protocol: "openai_chat",
+    models: [
+      { id: "qwen-plus", name: "Qwen Plus" },
+      { id: "qwen-max", name: "Qwen Max" },
+      { id: "qwen-turbo", name: "Qwen Turbo" },
+    ],
+  },
+  {
+    id: "minimax-cn",
+    name: "MiniMax (国内)",
+    base_url: "https://api.minimaxi.com/v1",
+    protocol: "openai_chat",
+    models: [{ id: "MiniMax-Text-01", name: "MiniMax-Text-01" }],
+  },
+  {
+    id: "volcengine",
+    name: "火山方舟 (豆包)",
+    base_url: "https://ark.cn-beijing.volces.com/api/v3",
+    protocol: "openai_chat",
+    models: [{ id: "doubao-1-5-pro-32k-250115", name: "Doubao 1.5 Pro" }],
+  },
+  {
+    id: "google",
     name: "Google Gemini (OpenAI 兼容)",
     base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
     protocol: "openai_chat",
-    model: "gemini-2.5-flash",
+    models: [
+      { id: "gemini-2.5-flash", name: "Gemini 2.5 Flash" },
+      { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro" },
+    ],
+  },
+  {
+    id: "openrouter",
+    name: "OpenRouter",
+    base_url: "https://openrouter.ai/api/v1",
+    protocol: "openai_chat",
+    models: [
+      { id: "deepseek/deepseek-chat", name: "DeepSeek Chat" },
+      { id: "anthropic/claude-3.5-sonnet", name: "Claude 3.5 Sonnet" },
+    ],
+  },
+  {
+    id: "groq",
+    name: "Groq",
+    base_url: "https://api.groq.com/openai/v1",
+    protocol: "openai_chat",
+    models: [{ id: "llama-3.3-70b-versatile", name: "Llama 3.3 70B" }],
+  },
+  {
+    id: "mistral",
+    name: "Mistral",
+    base_url: "https://api.mistral.ai/v1",
+    protocol: "openai_chat",
+    models: [{ id: "mistral-large-latest", name: "Mistral Large" }],
   },
 ];
 
@@ -4220,6 +4299,54 @@ window.removeNewProviderModel = (idx) => {
   renderNewProviderModels();
 };
 
+function renderPresetProviderModels() {
+  const listEl = document.getElementById("preset-provider-models-list");
+  if (!listEl) return;
+  const models = state.presetProviderModels || [];
+  if (!models.length) {
+    listEl.innerHTML = `<div style="border:1px dashed rgba(255,255,255,0.14); border-radius:10px; padding:12px; text-align:center; font-size:12.5px; color:var(--text-secondary);">暂无模型，可点击下方「+ 添加模型」或右上角「获取可用模型」。</div>`;
+    return;
+  }
+  listEl.innerHTML = models
+    .map(
+      (m, idx) => `
+        <div class="provider-model-row">
+          <input type="text" class="studio-input" value="${escapeHtml(m.id)}" placeholder="模型 ID"
+            oninput="window.updatePresetProviderModel(${idx}, 'id', this.value)">
+          <input type="text" class="studio-input" value="${escapeHtml(m.name)}" placeholder="显示名称（留空同 ID）"
+            oninput="window.updatePresetProviderModel(${idx}, 'name', this.value)">
+          <button type="button" class="provider-btn-del" onclick="window.removePresetProviderModel(${idx})" title="删除此模型">🗑️</button>
+        </div>
+      `
+    )
+    .join("");
+}
+
+window.updatePresetProviderModel = (idx, key, val) => {
+  if (state.presetProviderModels[idx]) {
+    state.presetProviderModels[idx][key] = val.trim();
+  }
+};
+
+window.removePresetProviderModel = (idx) => {
+  state.presetProviderModels.splice(idx, 1);
+  renderPresetProviderModels();
+};
+
+function loadSelectedPresetIntoForm() {
+  const sel = document.getElementById("preset-provider-select");
+  if (!sel) return;
+  const preset = THIRD_PARTY_PROVIDER_PRESETS.find((x) => x.id === sel.value) || THIRD_PARTY_PROVIDER_PRESETS[0];
+  if (!preset) return;
+  const urlEl = document.getElementById("preset-provider-url");
+  if (urlEl) {
+    urlEl.value = "";
+    urlEl.placeholder = `提供商默认 (${preset.base_url})`;
+  }
+  state.presetProviderModels = (preset.models || []).map((m) => ({ id: m.id, name: m.name || m.id }));
+  renderPresetProviderModels();
+}
+
 function setupProviderEvents() {
   renderNewProviderModels();
 
@@ -4249,32 +4376,109 @@ function setupProviderEvents() {
   if (btnPreset) btnPreset.onclick = () => switchAddMode("preset");
   if (btnCustom) btnCustom.onclick = () => switchAddMode("custom");
 
-  // 渲染第三方预设快捷网格
-  const presetGrid = document.getElementById("provider-preset-grid");
-  if (presetGrid) {
-    presetGrid.innerHTML = THIRD_PARTY_PROVIDER_PRESETS.map(
-      (item, idx) => `
-        <button type="button" class="provider-preset-item" data-preset-idx="${idx}">
-          <strong>${escapeHtml(item.name)}</strong>
-          <span>${escapeHtml(item.base_url)}</span>
-        </button>
-      `
+  // 初始化「第三方模型提供商」下拉目录（对齐截图交互）
+  const presetSel = document.getElementById("preset-provider-select");
+  if (presetSel) {
+    presetSel.innerHTML = THIRD_PARTY_PROVIDER_PRESETS.map(
+      (item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.id)} — ${escapeHtml(item.name)}</option>`
     ).join("");
-    presetGrid.querySelectorAll(".provider-preset-item").forEach((btn) => {
-      btn.onclick = () => {
-        const preset = THIRD_PARTY_PROVIDER_PRESETS[Number(btn.dataset.presetIdx)];
-        if (!preset) return;
-        document.getElementById("new-provider-id").value = preset.id;
-        document.getElementById("new-provider-name").value = preset.name;
-        document.getElementById("new-provider-url").value = preset.base_url;
-        document.getElementById("new-provider-protocol").value = preset.protocol;
-        state.newProviderModels = [{ id: preset.model, name: preset.model }];
-        renderNewProviderModels();
-        switchAddMode("custom");
-        document.getElementById("new-provider-key")?.focus();
-        showToast(`已填入【${preset.name}】模板，请输入 API 密钥后点击保存`);
-      };
-    });
+    presetSel.onchange = () => loadSelectedPresetIntoForm();
+    loadSelectedPresetIntoForm();
+  }
+
+  const btnPresetToggle = document.getElementById("btn-preset-custom-toggle");
+  const presetCustomSec = document.getElementById("preset-custom-section");
+  const presetArrow = document.getElementById("preset-custom-arrow");
+  if (btnPresetToggle && presetCustomSec) {
+    btnPresetToggle.onclick = () => {
+      const visible = presetCustomSec.style.display !== "none";
+      presetCustomSec.style.display = visible ? "none" : "block";
+      if (presetArrow) presetArrow.textContent = visible ? "›" : "⌄";
+    };
+  }
+
+  const btnAddPresetModel = document.getElementById("btn-add-preset-model");
+  if (btnAddPresetModel) {
+    btnAddPresetModel.onclick = () => {
+      state.presetProviderModels.push({ id: "", name: "" });
+      renderPresetProviderModels();
+    };
+  }
+
+  const btnFetchPresetModels = document.getElementById("btn-fetch-preset-models");
+  if (btnFetchPresetModels) {
+    btnFetchPresetModels.onclick = async () => {
+      const preset = THIRD_PARTY_PROVIDER_PRESETS.find((x) => x.id === presetSel?.value);
+      if (!preset) return;
+      const base_url = document.getElementById("preset-provider-url")?.value?.trim() || preset.base_url;
+      const api_key = document.getElementById("preset-provider-key")?.value?.trim() || "";
+      showToast(`正在从 ${preset.name} 拉取可用模型...`);
+      try {
+        const res = await api.post("api/studio/providers/fetch_models", {
+          base_url,
+          api_key,
+          protocol: preset.protocol,
+        });
+        if (res?.detail) {
+          showToast(`拉取失败: ${res.detail}`, "error");
+          return;
+        }
+        if (res.models && res.models.length > 0) {
+          state.presetProviderModels = res.models.slice(0, 50).map((m) => ({ id: m.id, name: m.name || m.id }));
+          renderPresetProviderModels();
+          showToast(`成功拉取 ${res.models.length} 个可用模型！`);
+        } else {
+          showToast("未返回模型列表", "warning");
+        }
+      } catch (err) {
+        showToast(`拉取失败: ${err.message || err}`, "error");
+      }
+    };
+  }
+
+  const btnResetPreset = document.getElementById("btn-reset-preset-form");
+  if (btnResetPreset) {
+    btnResetPreset.onclick = () => {
+      const keyEl = document.getElementById("preset-provider-key");
+      if (keyEl) keyEl.value = "";
+      loadSelectedPresetIntoForm();
+    };
+  }
+
+  const btnSavePreset = document.getElementById("btn-save-preset-provider");
+  if (btnSavePreset) {
+    btnSavePreset.onclick = async () => {
+      const preset = THIRD_PARTY_PROVIDER_PRESETS.find((x) => x.id === presetSel?.value);
+      if (!preset) return;
+      const base_url = document.getElementById("preset-provider-url")?.value?.trim() || preset.base_url;
+      const api_key = document.getElementById("preset-provider-key")?.value?.trim() || "";
+      const models = (state.presetProviderModels || [])
+        .filter((m) => m.id && m.id.trim())
+        .map((m) => ({ id: m.id.trim(), name: (m.name || m.id).trim() }));
+      const default_model = models[0]?.id || "";
+
+      try {
+        const res = await api.post("api/studio/providers/save", {
+          id: preset.id,
+          name: preset.name,
+          base_url,
+          protocol: preset.protocol,
+          api_key,
+          models,
+          default_model,
+        });
+        if (res?.detail) {
+          showToast(`保存失败: ${res.detail}`, "error");
+          return;
+        }
+        showToast(res?.message || `已添加提供商【${preset.name}】`);
+        const keyEl = document.getElementById("preset-provider-key");
+        if (keyEl) keyEl.value = "";
+        await loadProviders();
+      } catch (err) {
+        showToast(`保存失败: ${err.message || err}`, "error");
+      }
+    };
   }
 
   // 新建表单：拉取可用模型
