@@ -87,6 +87,20 @@ class EventDispatcher:
         if not text and not images:
             return
 
+        # ── 权限与黑白名单检查（先于快捷指令，防止被拉黑群/非白名单群误触发 #帮助 等指令） ──
+        allowed, reason = await permissions_mgr.check_access(event.user_id, event.group_id)
+        if not allowed:
+            # 仅在尚未绑定主人时，允许私聊发送 #锁定主人 完成认主
+            if event.is_private and not permissions_mgr.is_master(event.user_id):
+                from config import config as _cfg
+                if not _cfg.is_master_set and text.strip().lstrip("#＃/") in ("锁定主人", "认主", "认我为主人", "bind_master"):
+                    cmd_reply = await permissions_mgr.handle_command(text, event.user_id, event.group_id)
+                    if cmd_reply:
+                        await onebot_client.send_private_msg(event.user_id, cmd_reply)
+                    return
+            logger.debug(f"拒绝访问 [{reason}]: 用户 {event.user_id}, 群 {event.group_id}")
+            return
+
         # ── 防御 4：快捷指令前置截断（支持 #, ＃, /, 帮助 等快捷指令） ──
         cmd_reply = await permissions_mgr.handle_command(text, event.user_id, event.group_id)
         if cmd_reply:
@@ -94,12 +108,6 @@ class EventDispatcher:
                 await onebot_client.send_group_msg(event.group_id, cmd_reply, at_qq=event.user_id)
             else:
                 await onebot_client.send_private_msg(event.user_id, cmd_reply)
-            return
-
-        # ── 权限与白名单检查 ──
-        allowed, reason = await permissions_mgr.check_access(event.user_id, event.group_id)
-        if not allowed:
-            logger.debug(f"拒绝访问 [{reason}]: 用户 {event.user_id}, 群 {event.group_id}")
             return
 
         # 获取当前会话生效角色

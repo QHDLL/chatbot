@@ -28,19 +28,25 @@ class PermissionManager:
         2. 黑名单用户/群一律拒绝（同时兼容 studio_db.access_control 与旧 blacklist 表）
         3. 群聊/私聊白名单判定（同时兼容 studio_db.access_control 与旧 whitelist 表）
         """
-        if self.is_master(user_id):
-            return True, "master"
-
         from web.studio_context import studio_db
 
         user_str = str(user_id).strip()
         group_str = str(group_id).strip() if group_id else ""
 
-        # 黑名单校验（新旧表双查）
+        # 群黑名单最高优先级：群一旦被拉黑，任何人在该群（包括主人）均静默不回复
+        if group_str:
+            if (
+                await studio_db.is_blacklisted(group_str)
+                or await studio_db.is_blacklisted(f"group_{group_str}")
+            ):
+                return False, "group_blacklisted"
+
+        if self.is_master(user_id):
+            return True, "master"
+
+        # 用户黑名单校验（新旧表双查）
         if await studio_db.is_blacklisted(user_str):
             return False, "blacklisted"
-        if group_str and await studio_db.is_blacklisted(group_str):
-            return False, "group_blacklisted"
         if await permissions_repo.is_blacklisted(user_id, group_id or 0):
             return False, "blacklisted"
 
