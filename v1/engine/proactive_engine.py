@@ -85,8 +85,21 @@ class ProactiveEngine:
         return trigger
 
     async def get_proactive_speech(self, character: Dict[str, Any]) -> str:
-        """从台词库或预设中随机挑选主动搭讪台词"""
+        """从台词库、近期 B 站见闻或预设中随机挑选主动搭讪台词"""
         char_id = character["id"]
+
+        # 优先按概率自然提起近期刚在 B 站刷到的高分视频趣事
+        try:
+            highlights = await self.db.get_recent_bilibili_highlights(char_id, hours=24, limit=2)
+            if highlights and random.random() < 0.45:
+                top = highlights[0]
+                title = str(top.get("title") or "").strip()
+                react = str(top.get("reaction") or "").strip()
+                if title and react:
+                    return f"刚才在B站刷到《{title[:22]}》，{react[:45]}"
+        except Exception:
+            pass
+
         lines = await self.db.get_lines(char_id)
         proactive_lines = [
             l.get("content", l.get("line_text", ""))

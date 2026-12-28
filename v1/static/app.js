@@ -539,6 +539,9 @@ async function selectCharacter(charId) {
     loadMood(),
     loadCorrections(),
   ]);
+  if (document.getElementById("tab-bilibili")?.classList.contains("active")) {
+    loadBilibiliPanel();
+  }
 }
 
 function updateEmojiRefPreview(url) {
@@ -1101,6 +1104,7 @@ function setupEventListeners() {
       if (paneId === "tab-emojis") loadVisionSettings();
       if (paneId === "tab-bindings") loadBindings();
       if (paneId === "tab-security") { loadSettings(); loadAccessList(); }
+      if (paneId === "tab-bilibili") loadBilibiliPanel();
       if (paneId === "tab-cheatsheet") loadCheatsheet();
     };
   });
@@ -4568,3 +4572,507 @@ function setupProviderEvents() {
 
   // 清理已废弃的旧下拉监听占位
 }
+
+// ==========================================
+// 8. 自动刷哔哩哔哩（B站）面板交互逻辑
+// ==========================================
+let biliQrTimer = null;
+let biliCurrentSubtab = "logs";
+let biliSelectedTids = [];
+
+async function biliFetch(method, endpoint, body = null) {
+  const path = api._resolvePath(endpoint);
+  const token = localStorage.getItem("token") || localStorage.getItem("admin_token") || "";
+  const headers = {};
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+  const opts = { method, headers, credentials: "include" };
+  if (body !== null) {
+    headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }
+  const resp = await fetch(path, opts);
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data.detail || data.message || `HTTP ${resp.status}`);
+  }
+  return data;
+}
+
+function stopBiliQrPolling() {
+  if (biliQrTimer) {
+    clearInterval(biliQrTimer);
+    biliQrTimer = null;
+  }
+  const box = document.getElementById("bili-qr-box");
+  if (box) box.style.display = "none";
+}
+
+function renderBiliPartitions(partitions, selectedTids) {
+  const wrap = document.getElementById("bili-partition-chips");
+  if (!wrap) return;
+  biliSelectedTids = (selectedTids || []).map((x) => Number(x));
+  wrap.innerHTML = "";
+  (partitions || []).forEach((p) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "provider-model-chip" + (biliSelectedTids.includes(Number(p.tid)) ? " active" : "");
+    chip.textContent = p.name;
+    chip.onclick = () => {
+      const tid = Number(p.tid);
+      if (biliSelectedTids.includes(tid)) {
+        biliSelectedTids = biliSelectedTids.filter((x) => x !== tid);
+        chip.classList.remove("active");
+      } else {
+        biliSelectedTids.push(tid);
+        chip.classList.add("active");
+      }
+    };
+    wrap.appendChild(chip);
+  });
+}
+
+function renderBiliQuota(usage, runtime) {
+  const limit = Number(usage.daily_token_limit || 0);
+  const used = Number(usage.total_tokens || 0);
+  const pct = limit > 0 ? Math.min(100, Number(usage.usage_percent || 0)) : 0;
+  const exhausted = Boolean(usage.quota_exhausted) || (limit > 0 && used >= limit);
+
+  const badge = document.getElementById("bili-quota-badge");
+  const bar = document.getElementById("bili-token-bar");
+  const nums = document.getElementById("bili-quota-numbers");
+  const alertPill = document.getElementById("bili-runtime-alert");
+
+  if (bar) {
+    bar.style.width = `${pct}%`;
+    bar.classList.remove("warn", "danger");
+    if (exhausted) bar.classList.add("danger");
+    else if (pct >= 75) bar.classList.add("warn");
+  }
+  if (badge) {
+    badge.className = "bili-status-pill" + (exhausted ? " pill-danger" : pct >= 75 ? " pill-warn" : "");
+    badge.textContent = exhausted
+      ? "🔴 今日已停刷（已被收手机）"
+      : limit === 0
+      ? "🟢 无限额模式"
+      : pct >= 75
+      ? "🟡 额度即将见底"
+      : "🟢 额度充足";
+  }
+  if (nums) {
+    nums.textContent = limit > 0
+      ? `今日已消耗 ${used.toLocaleString()} / ${limit.toLocaleString()} Tokens（剩余 ${Math.max(0, limit - used).toLocaleString()}，${pct}%）`
+      : `今日已消耗 ${used.toLocaleString()} Tokens（未设上限）`;
+  }
+  if (alertPill) {
+    if (runtime?.auth_invalid) {
+      alertPill.style.display = "inline-block";
+      alertPill.className = "bili-status-pill pill-danger";
+      alertPill.textContent = "⚠️ 小号登录失效，请重新扫码";
+    } else if (runtime?.in_risk_backoff) {
+      alertPill.style.display = "inline-block";
+      alertPill.className = "bili-status-pill pill-warn";
+      alertPill.textContent = `⚠️ 风控冷却中（约 ${Math.ceil((runtime.risk_backoff_remain_seconds || 0) / 60)} 分钟）`;
+    } else if (runtime?.last_error) {
+      alertPill.style.display = "inline-block";
+      alertPill.className = "bili-status-pill pill-warn";
+      alertPill.textContent = `⚠️ ${runtime.last_error.slice(0, 42)}`;
+    } else {
+      alertPill.style.display = "none";
+    }
+  }
+
+  const setTxt = (id, v) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = String(v);
+  };
+  setTxt("bili-stat-videos", usage.videos_browsed || 0);
+  setTxt("bili-stat-comments", usage.today_comments || 0);
+  setTxt("bili-stat-replies", usage.today_stranger_replies || 0);
+  setTxt("bili-stat-io", `${(usage.prompt_tokens || 0).toLocaleString()} / ${(usage.completion_tokens || 0).toLocaleString()}`);
+}
+
+function formatMoodDelta(deltaObj) {
+  if (!deltaObj || typeof deltaObj !== "object") return "";
+  const map = { happy: "开心", wronged: "委屈", tsundere: "傲娇", lazy: "摸鱼", touched: "感动", shy: "害羞", alert: "警惕" };
+  const parts = Object.entries(deltaObj)
+    .filter(([, v]) => Number(v) !== 0)
+    .map(([k, v]) => `${map[k] || k}${Number(v) > 0 ? "+" : ""}${v}`);
+  return parts.length ? `💓 情绪变化：${parts.join(" / ")}` : "";
+}
+
+async function loadBilibiliLists() {
+  if (!state.activeCharId) return;
+  const [logsRes, interRes] = await Promise.all([
+    biliFetch("GET", `api/studio/bilibili/logs/${state.activeCharId}?limit=40`),
+    biliFetch("GET", `api/studio/bilibili/interactions/${state.activeCharId}?limit=40`),
+  ]);
+
+  const logsWrap = document.getElementById("bili-logs-list");
+  if (logsWrap) {
+    const logs = logsRes.logs || [];
+    if (!logs.length) {
+      logsWrap.innerHTML = `<div style="color:var(--text-secondary); font-size:13px; padding:12px;">暂无刷站见闻记录，点击右上角「⚡ 立即刷一次」体验吧。</div>`;
+    } else {
+      logsWrap.innerHTML = logs.map((it) => {
+        const statusMap = {
+          posted: "✅ 已发表评论",
+          dry_run: "🧪 演练模拟评论",
+          skipped: "👀 仅浏览未评论",
+          failed: "❌ 评论失败",
+        };
+        const badge = statusMap[it.comment_status] || it.comment_status;
+        const srcTag = it.source_type === "master_at" ? "👑 主人@视频" : "📺 自主刷到";
+        const moodStr = formatMoodDelta(it.mood_delta);
+        return `
+          <div class="bili-item-card">
+            <div class="bili-item-head">
+              <div>
+                <a class="bili-item-title" href="${escapeHtml(it.url || "#")}" target="_blank" rel="noopener">${escapeHtml(it.title || it.bvid)}</a>
+                <div class="bili-item-meta">${srcTag} · UP: ${escapeHtml(it.author || "-")} · 兴趣分: <strong>${it.interest_score}/10</strong> · ${badge} ${moodStr ? "· " + escapeHtml(moodStr) : ""}</div>
+              </div>
+              <button class="btn btn-secondary btn-sm" onclick="window.deleteBiliLog(${it.id})">删除</button>
+            </div>
+            ${it.summary && it.summary !== it.reaction ? `<div class="bili-item-body">📝 见闻总结：${escapeHtml(it.summary)}</div>` : ""}
+            <div class="bili-item-body">💭 观后感：${escapeHtml(it.reaction || "")}</div>
+            ${it.comment_text ? `<div class="bili-item-comment">💬 评论内容：${escapeHtml(it.comment_text)}</div>` : ""}
+          </div>
+        `;
+      }).join("");
+    }
+  }
+
+  const interWrap = document.getElementById("bili-interactions-list");
+  if (interWrap) {
+    const list = interRes.interactions || [];
+    if (!list.length) {
+      interWrap.innerHTML = `<div style="color:var(--text-secondary); font-size:13px; padding:12px;">暂无评论回复或主人 @ 互动记录。</div>`;
+    } else {
+      interWrap.innerHTML = list.map((it) => {
+        const who = it.is_master ? `👑 主人 (${escapeHtml(it.sender_name || it.sender_uid)})` : `👤 ${escapeHtml(it.sender_name || it.sender_uid)}`;
+        const typeLabel = it.msg_type === "at_me" ? "@我来看视频" : "回复了我的评论";
+        const statusMap = { replied: "✅ 已回复", dry_run: "🧪 演练回复", ignored: "⏭️ 已忽略", failed: "❌ 回复失败" };
+        const moodStr = formatMoodDelta(it.mood_delta);
+        return `
+          <div class="bili-item-card">
+            <div class="bili-item-head">
+              <div>
+                <div style="font-size:13.5px; font-weight:600;">${who} · ${typeLabel} ·《${escapeHtml(it.video_title || ("av" + it.aid))}》</div>
+                <div class="bili-item-meta">${statusMap[it.status] || it.status} ${it.memory_written ? "· 🧠 已沉淀主人记忆" : ""} ${moodStr ? "· " + escapeHtml(moodStr) : ""}</div>
+              </div>
+              <button class="btn btn-secondary btn-sm" onclick="window.deleteBiliInteraction(${it.id})">删除</button>
+            </div>
+            <div class="bili-item-body">📥 对方说：${escapeHtml(it.incoming_content || "")}</div>
+            ${it.reply_content ? `<div class="bili-item-comment">📤 角色回复：${escapeHtml(it.reply_content)}</div>` : ""}
+          </div>
+        `;
+      }).join("");
+    }
+  }
+}
+
+async function loadBilibiliPanel() {
+  if (!state.activeCharId) return;
+  try {
+    const res = await biliFetch("GET", `api/studio/bilibili/config/${state.activeCharId}`);
+    const cfg = res.config || {};
+    renderBiliQuota(res.usage || {}, res.runtime || {});
+    renderBiliPartitions(res.partitions || [], cfg.preferred_tids || []);
+
+    const botStatus = document.getElementById("bili-bot-status");
+    if (botStatus) {
+      botStatus.textContent = cfg.has_cookie
+        ? `🟢 已登录：${cfg.bot_name || "B站小号"} (UID: ${cfg.bot_uid || "未知"})`
+        : "⚪ 未登录小号（可扫码登录或手动填 Cookie）";
+    }
+
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ""; };
+    const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
+
+    setVal("bili-sessdata", "");
+    setVal("bili-jct", "");
+    setVal("bili-master-uid", cfg.master_bili_uid || "");
+    setVal("bili-master-name", cfg.master_bili_name || "");
+    setChk("bili-enabled", cfg.enabled);
+    setChk("bili-dry-run", cfg.dry_run);
+    setChk("bili-at-master", cfg.at_master_on_comment);
+    setChk("bili-reply-others", cfg.reply_others_enabled);
+    setChk("bili-reply-master-at", cfg.reply_master_at_enabled);
+    setChk("bili-respect-sleep", cfg.respect_sleep);
+    setChk("bili-inject-prompt", cfg.inject_to_prompt);
+    setChk("bili-qq-sync", cfg.qq_sync_share_enabled);
+    setChk("bili-notify-qq-exhausted", cfg.notify_qq_on_quota_exhausted);
+
+    setVal("bili-daily-token-limit", cfg.daily_token_limit ?? 30000);
+    setVal("bili-quota-mode", cfg.quota_persona_mode || "phone_taken");
+    setVal("bili-quota-custom", cfg.quota_persona_custom || "");
+    const customWrap = document.getElementById("bili-quota-custom-wrap");
+    if (customWrap) customWrap.style.display = (cfg.quota_persona_mode === "custom") ? "block" : "none";
+
+    const sources = cfg.sources || ["popular"];
+    document.querySelectorAll(".bili-source-cb").forEach((cb) => {
+      cb.checked = sources.includes(cb.value);
+    });
+
+    setVal("bili-keywords", (cfg.interest_keywords || []).join(", "));
+    setVal("bili-follow-uids", (cfg.follow_uids || []).join(", "));
+    setVal("bili-interval", cfg.interval_minutes ?? 60);
+    setVal("bili-jitter", cfg.jitter_minutes ?? 15);
+    setVal("bili-poll-sec", cfg.poll_interval_seconds ?? 180);
+    setVal("bili-max-videos", cfg.max_videos_per_run ?? 3);
+    setVal("bili-min-score", cfg.comment_min_score ?? 8);
+    setVal("bili-daily-comments", cfg.daily_comment_limit ?? 5);
+    setVal("bili-comment-cooldown", cfg.comment_cooldown_minutes ?? 45);
+    setVal("bili-daily-replies", cfg.daily_reply_limit ?? 15);
+    setVal("bili-max-turns", cfg.max_thread_turns_per_user ?? 2);
+
+    await loadBilibiliLists();
+  } catch (err) {
+    showToast(`加载 B 站配置失败: ${err.message}`, "error");
+  }
+}
+
+function initBilibiliHandlers() {
+  const splitList = (raw) =>
+    String(raw || "").split(/[,，\n]/).map((s) => s.trim()).filter(Boolean);
+
+  const modeSel = document.getElementById("bili-quota-mode");
+  if (modeSel) {
+    modeSel.onchange = () => {
+      const wrap = document.getElementById("bili-quota-custom-wrap");
+      if (wrap) wrap.style.display = modeSel.value === "custom" ? "block" : "none";
+    };
+  }
+
+  const btnSave = document.getElementById("btn-bili-save");
+  if (btnSave) {
+    btnSave.onclick = async () => {
+      if (!state.activeCharId) return;
+      const sources = Array.from(document.querySelectorAll(".bili-source-cb"))
+        .filter((cb) => cb.checked)
+        .map((cb) => cb.value);
+      const payload = {
+        enabled: document.getElementById("bili-enabled")?.checked ? 1 : 0,
+        dry_run: document.getElementById("bili-dry-run")?.checked ? 1 : 0,
+        at_master_on_comment: document.getElementById("bili-at-master")?.checked ? 1 : 0,
+        reply_others_enabled: document.getElementById("bili-reply-others")?.checked ? 1 : 0,
+        reply_master_at_enabled: document.getElementById("bili-reply-master-at")?.checked ? 1 : 0,
+        respect_sleep: document.getElementById("bili-respect-sleep")?.checked ? 1 : 0,
+        inject_to_prompt: document.getElementById("bili-inject-prompt")?.checked ? 1 : 0,
+        qq_sync_share_enabled: document.getElementById("bili-qq-sync")?.checked ? 1 : 0,
+        notify_qq_on_quota_exhausted: document.getElementById("bili-notify-qq-exhausted")?.checked ? 1 : 0,
+        master_bili_uid: document.getElementById("bili-master-uid")?.value?.trim() || "",
+        master_bili_name: document.getElementById("bili-master-name")?.value?.trim() || "",
+        daily_token_limit: Number(document.getElementById("bili-daily-token-limit")?.value || 0),
+        quota_persona_mode: document.getElementById("bili-quota-mode")?.value || "phone_taken",
+        quota_persona_custom: document.getElementById("bili-quota-custom")?.value?.trim() || "",
+        sources: sources.length ? sources : ["popular"],
+        preferred_tids: biliSelectedTids,
+        interest_keywords: splitList(document.getElementById("bili-keywords")?.value),
+        follow_uids: splitList(document.getElementById("bili-follow-uids")?.value),
+        interval_minutes: Number(document.getElementById("bili-interval")?.value || 60),
+        jitter_minutes: Number(document.getElementById("bili-jitter")?.value || 15),
+        poll_interval_seconds: Number(document.getElementById("bili-poll-sec")?.value || 180),
+        max_videos_per_run: Number(document.getElementById("bili-max-videos")?.value || 3),
+        comment_min_score: Number(document.getElementById("bili-min-score")?.value || 8),
+        daily_comment_limit: Number(document.getElementById("bili-daily-comments")?.value || 5),
+        comment_cooldown_minutes: Number(document.getElementById("bili-comment-cooldown")?.value || 45),
+        daily_reply_limit: Number(document.getElementById("bili-daily-replies")?.value || 15),
+        max_thread_turns_per_user: Number(document.getElementById("bili-max-turns")?.value || 2),
+      };
+      const sess = document.getElementById("bili-sessdata")?.value?.trim();
+      const jct = document.getElementById("bili-jct")?.value?.trim();
+      if (sess) payload.cookie_sessdata = sess;
+      if (jct) payload.cookie_bili_jct = jct;
+      try {
+        await biliFetch("PUT", `api/studio/bilibili/config/${state.activeCharId}`, payload);
+        showToast("✅ 已保存自动刷 B 站配置！");
+        await loadBilibiliPanel();
+      } catch (err) {
+        showToast(`保存失败: ${err.message}`, "error");
+      }
+    };
+  }
+
+  const btnRefresh = document.getElementById("btn-bili-refresh");
+  if (btnRefresh) btnRefresh.onclick = () => loadBilibiliPanel();
+
+  const btnResetQuota = document.getElementById("btn-bili-reset-quota");
+  if (btnResetQuota) {
+    btnResetQuota.onclick = async () => {
+      if (!state.activeCharId) return;
+      try {
+        const res = await biliFetch("POST", `api/studio/bilibili/quota/reset/${state.activeCharId}`);
+        showToast(res.message || "已重置今日额度");
+        await loadBilibiliPanel();
+      } catch (err) {
+        showToast(`重置失败: ${err.message}`, "error");
+      }
+    };
+  }
+
+  const btnResolve = document.getElementById("btn-bili-resolve-master");
+  if (btnResolve) {
+    btnResolve.onclick = async () => {
+      const uid = document.getElementById("bili-master-uid")?.value?.trim() || "";
+      if (!uid) { showToast("请先输入主人 B 站数字 UID", "warning"); return; }
+      try {
+        const res = await biliFetch("POST", "api/studio/bilibili/resolve-master", { uid, char_id: state.activeCharId });
+        if (res.user?.name) {
+          const nameInput = document.getElementById("bili-master-name");
+          if (nameInput) nameInput.value = res.user.name;
+          showToast(`已识别大号：${res.user.name}`);
+        }
+      } catch (err) {
+        showToast(`解析失败: ${err.message}`, "error");
+      }
+    };
+  }
+
+  const btnQrOpen = document.getElementById("btn-bili-qr-open");
+  if (btnQrOpen) {
+    btnQrOpen.onclick = async () => {
+      if (!state.activeCharId) return;
+      stopBiliQrPolling();
+      try {
+        const res = await biliFetch("POST", "api/studio/bilibili/qrcode/generate");
+        const qrUrl = res.url;
+        const qrKey = res.qrcode_key;
+        const box = document.getElementById("bili-qr-box");
+        const img = document.getElementById("bili-qr-img");
+        const tip = document.getElementById("bili-qr-tip");
+        if (img) img.src = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(qrUrl)}`;
+        if (tip) tip.textContent = "请打开手机 B 站 App 扫码登录小号...";
+        if (box) box.style.display = "block";
+
+        biliQrTimer = setInterval(async () => {
+          try {
+            const p = await biliFetch("GET", `api/studio/bilibili/qrcode/poll?qrcode_key=${encodeURIComponent(qrKey)}&char_id=${state.activeCharId}`);
+            if (tip) tip.textContent = p.message || "等待扫码...";
+            if (p.status === "success") {
+              stopBiliQrPolling();
+              showToast(p.message || "扫码登录成功！");
+              await loadBilibiliPanel();
+            } else if (p.status === "expired" || p.status === "error") {
+              stopBiliQrPolling();
+              showToast(p.message || "二维码已失效", "warning");
+            }
+          } catch (e) {
+            stopBiliQrPolling();
+          }
+        }, 2500);
+      } catch (err) {
+        showToast(`生成二维码失败: ${err.message}`, "error");
+      }
+    };
+  }
+
+  const btnQrCancel = document.getElementById("btn-bili-qr-cancel");
+  if (btnQrCancel) btnQrCancel.onclick = stopBiliQrPolling;
+
+  const btnClearCookie = document.getElementById("btn-bili-clear-cookie");
+  if (btnClearCookie) {
+    btnClearCookie.onclick = async () => {
+      if (!state.activeCharId) return;
+      try {
+        await biliFetch("PUT", `api/studio/bilibili/config/${state.activeCharId}`, { clear_cookie: true });
+        showToast("已退出并清空 B 站小号凭证");
+        await loadBilibiliPanel();
+      } catch (err) {
+        showToast(`操作失败: ${err.message}`, "error");
+      }
+    };
+  }
+
+  const btnSurf = document.getElementById("btn-bili-run-surf");
+  if (btnSurf) {
+    btnSurf.onclick = async () => {
+      if (!state.activeCharId) return;
+      btnSurf.disabled = true;
+      btnSurf.textContent = "⏳ 正在刷B站...";
+      try {
+        const res = await biliFetch("POST", `api/studio/bilibili/run-surf/${state.activeCharId}`);
+        showToast(res.message || "刷站完成", res.ok ? "success" : "warning");
+        await loadBilibiliPanel();
+      } catch (err) {
+        showToast(`刷站失败: ${err.message}`, "error");
+      } finally {
+        btnSurf.disabled = false;
+        btnSurf.textContent = "⚡ 立即刷一次";
+      }
+    };
+  }
+
+  const btnPoll = document.getElementById("btn-bili-run-poll");
+  if (btnPoll) {
+    btnPoll.onclick = async () => {
+      if (!state.activeCharId) return;
+      btnPoll.disabled = true;
+      btnPoll.textContent = "⏳ 正在检查...";
+      try {
+        const res = await biliFetch("POST", `api/studio/bilibili/run-poll/${state.activeCharId}`);
+        showToast(res.message || "消息检查完成", res.ok ? "success" : "warning");
+        await loadBilibiliPanel();
+      } catch (err) {
+        showToast(`检查失败: ${err.message}`, "error");
+      } finally {
+        btnPoll.disabled = false;
+        btnPoll.textContent = "📬 立即查回复/@";
+      }
+    };
+  }
+
+  const subLogs = document.getElementById("bili-subtab-logs");
+  const subInter = document.getElementById("bili-subtab-interactions");
+  if (subLogs && subInter) {
+    subLogs.onclick = () => {
+      biliCurrentSubtab = "logs";
+      subLogs.classList.add("active");
+      subInter.classList.remove("active");
+      document.getElementById("bili-logs-list").style.display = "flex";
+      document.getElementById("bili-interactions-list").style.display = "none";
+    };
+    subInter.onclick = () => {
+      biliCurrentSubtab = "interactions";
+      subInter.classList.add("active");
+      subLogs.classList.remove("active");
+      document.getElementById("bili-logs-list").style.display = "none";
+      document.getElementById("bili-interactions-list").style.display = "flex";
+    };
+  }
+
+  const btnClearList = document.getElementById("btn-bili-clear-list");
+  if (btnClearList) {
+    btnClearList.onclick = async () => {
+      if (!state.activeCharId) return;
+      const ep = biliCurrentSubtab === "logs"
+        ? `api/studio/bilibili/logs/clear/${state.activeCharId}`
+        : `api/studio/bilibili/interactions/clear/${state.activeCharId}`;
+      try {
+        await biliFetch("DELETE", ep);
+        showToast("已清空列表");
+        await loadBilibiliLists();
+      } catch (err) {
+        showToast(`清空失败: ${err.message}`, "error");
+      }
+    };
+  }
+
+  window.deleteBiliLog = async (id) => {
+    try {
+      await biliFetch("DELETE", `api/studio/bilibili/logs/${id}`);
+      await loadBilibiliLists();
+    } catch (err) {
+      showToast(`删除失败: ${err.message}`, "error");
+    }
+  };
+  window.deleteBiliInteraction = async (id) => {
+    try {
+      await biliFetch("DELETE", `api/studio/bilibili/interactions/${id}`);
+      await loadBilibiliLists();
+    } catch (err) {
+      showToast(`删除失败: ${err.message}`, "error");
+    }
+  };
+}
+
+document.addEventListener("DOMContentLoaded", initBilibiliHandlers);

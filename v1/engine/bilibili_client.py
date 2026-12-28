@@ -1,0 +1,573 @@
+"""
+哔哩哔哩（B站）异步客户端 (Bilibili Async Client)
+- 基于 httpx.AsyncClient，零重型浏览器依赖
+- 支持小号扫码登录（自动提取 SESSDATA / bili_jct / DedeUserID）
+- 支持标准 WBI 签名缓存、热门/分区/搜索/UP主/视频详情/精选热评抓取
+- 支持「回复我的」「@我的」消息轮询与评论发表/楼层回复 (/x/v2/reply/add)
+- 内置风控熔断错误分类（AuthError / RiskError）与优雅资源释放 close()
+"""
+
+import hashlib
+import logging
+import re
+import time
+import urllib.parse
+from typing import Any, Dict, List, Optional, Tuple
+import httpx
+
+logger = logging.getLogger("chatbot.engine.BilibiliClient")
+
+DEFAULT_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Referer": "https://www.bilibili.com/",
+    "Origin": "https://www.bilibili.com",
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+}
+
+# B 站 WBI 签名固定重排表
+MIXIN_KEY_ENC_TAB = [
+    46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
+    27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13,
+    37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4,
+    22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52,
+]
+
+# 常见分区映射（供前端展示与默认参考）
+BILIBILI_PARTITIONS: List[Dict[str, Any]] = [
+    {"tid": 0, "name": "全站综合"},
+    {"tid": 1, "name": "动画"},
+    {"tid": 4, "name": "游戏"},
+    {"tid": 36, "name": "知识"},
+    {"tid": 188, "name": "科技"},
+    {"tid": 160, "name": "生活"},
+    {"tid": 211, "name": "美食"},
+    {"tid": 217, "name": "动物圈"},
+    {"tid": 119, "name": "鬼畜"},
+    {"tid": 3, "name": "音乐"},
+    {"tid": 5, "name": "娱乐"},
+    {"tid": 181, "name": "影视"},
+]
+
+
+class BilibiliError(Exception):
+    def __init__(self, message: str, code: int = -1):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class BilibiliAuthError(BilibiliError):
+    """登录凭证失效或未登录 (-101 / -111)"""
+
+
+class BilibiliRiskError(BilibiliError):
+    """触发风控限流或验证码 (HTTP 412 / -352 / -412 / 12015)"""
+
+
+class BilibiliClient:
+    """异步 B 站客户端"""
+
+    def __init__(self):
+        self._client: Optional[httpx.AsyncClient] = None
+        self._wbi_img_key: str = ""
+        self._wbi_sub_key: str = ""
+        self._wbi_updated_at: float = 0.0
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(
+                timeout=httpx.Timeout(12.0, connect=8.0),
+                headers=DEFAULT_HEADERS,
+                follow_redirects=True,
+            )
+        return self._client
+
+    async def close(self):
+        """关闭底层 HTTP 连接池"""
+        if self._client is not None and not self._client.is_closed:
+            await self._client.aclose()
+        self._client = None
+
+    @staticmethod
+    def build_cookies(sessdata: str = "", bili_jct: str = "", dede_uid: str = "") -> Dict[str, str]:
+        cookies: Dict[str, str] = {}
+        if sessdata and sessdata.strip():
+            cookies["SESSDATA"] = sessdata.strip()
+        if bili_jct and bili_jct.strip():
+            cookies["bili_jct"] = bili_jct.strip()
+        if dede_uid and dede_uid.strip():
+            cookies["DedeUserID"] = dede_uid.strip()
+        return cookies
+
+    @staticmethod
+    def _strip_html(text: str) -> str:
+        return re.sub(r"<[^>]+>", "", str(text or "")).strip()
+
+    @staticmethod
+    def _check_api_response(resp: httpx.Response, data: Dict[str, Any]) -> Dict[str, Any]:
+        if resp.status_code == 412:
+            raise BilibiliRiskError("B站返回 HTTP 412（触发请求风控，请稍后再试）", code=412)
+        if resp.status_code >= 400:
+            raise BilibiliError(f"HTTP {resp.status_code}: {resp.text[:160]}", code=resp.status_code)
+
+        code = int(data.get("code", 0))
+        msg = str(data.get("message") or data.get("msg") or "")
+        if code == 0:
+            return data
+        if code in (-101, -111):
+            raise BilibiliAuthError(f"B站登录凭证失效或未登录 (code={code}: {msg})", code=code)
+        if code in (-352, -412, -799, 12015, 12025, 12051):
+            raise BilibiliRiskError(f"B站风控或频率限制 (code={code}: {msg})", code=code)
+        raise BilibiliError(f"B站接口报错 (code={code}: {msg})", code=code)
+
+    async def _get_json(
+        self,
+        url: str,
+        params: Optional[Dict[str, Any]] = None,
+        cookies: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        client = self._get_client()
+        resp = await client.get(url, params=params, cookies=cookies or None)
+        try:
+            data = resp.json()
+        except Exception as exc:
+            if resp.status_code == 412:
+                raise BilibiliRiskError("B站返回 HTTP 412 风控拦截", code=412) from exc
+            raise BilibiliError(f"B站返回非 JSON 内容 (HTTP {resp.status_code})", code=resp.status_code) from exc
+        return self._check_api_response(resp, data)
+
+    async def _post_form_json(
+        self,
+        url: str,
+        form: Dict[str, Any],
+        cookies: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        client = self._get_client()
+        resp = await client.post(url, data=form, cookies=cookies or None)
+        try:
+            data = resp.json()
+        except Exception as exc:
+            if resp.status_code == 412:
+                raise BilibiliRiskError("B站返回 HTTP 412 风控拦截", code=412) from exc
+            raise BilibiliError(f"B站返回非 JSON 内容 (HTTP {resp.status_code})", code=resp.status_code) from exc
+        return self._check_api_response(resp, data)
+
+    # ------------------------------------------------------------------
+    # WBI 签名
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _get_mixin_key(orig: str) -> str:
+        return "".join(orig[i] for i in MIXIN_KEY_ENC_TAB if i < len(orig))[:32]
+
+    async def _ensure_wbi_keys(self, cookies: Optional[Dict[str, str]] = None) -> Tuple[str, str]:
+        now = time.time()
+        if self._wbi_img_key and self._wbi_sub_key and (now - self._wbi_updated_at < 3600 * 12):
+            return self._wbi_img_key, self._wbi_sub_key
+
+        client = self._get_client()
+        resp = await client.get("https://api.bilibili.com/x/web-interface/nav", cookies=cookies or None)
+        data = resp.json()
+        wbi = (data.get("data") or {}).get("wbi_img") or {}
+        img_url = str(wbi.get("img_url") or "")
+        sub_url = str(wbi.get("sub_url") or "")
+        if img_url and sub_url:
+            self._wbi_img_key = img_url.rsplit("/", 1)[-1].split(".")[0]
+            self._wbi_sub_key = sub_url.rsplit("/", 1)[-1].split(".")[0]
+            self._wbi_updated_at = now
+        return self._wbi_img_key, self._wbi_sub_key
+
+    async def _sign_wbi(
+        self, params: Dict[str, Any], cookies: Optional[Dict[str, str]] = None
+    ) -> Dict[str, Any]:
+        img_key, sub_key = await self._ensure_wbi_keys(cookies)
+        if not img_key or not sub_key:
+            return dict(params)
+        mixin_key = self._get_mixin_key(img_key + sub_key)
+        signed = dict(params)
+        signed["wts"] = round(time.time())
+        signed = dict(sorted(signed.items()))
+        cleaned = {
+            k: "".join(ch for ch in str(v) if ch not in "!'()*")
+            for k, v in signed.items()
+        }
+        query = urllib.parse.urlencode(cleaned)
+        cleaned["w_rid"] = hashlib.md5((query + mixin_key).encode("utf-8")).hexdigest()
+        return cleaned
+
+    # ------------------------------------------------------------------
+    # 账号登录与用户信息
+    # ------------------------------------------------------------------
+    async def generate_qrcode(self) -> Dict[str, str]:
+        """申请 B 站 Web 端扫码登录二维码"""
+        res = await self._get_json(
+            "https://passport.bilibili.com/x/passport-login/web/qrcode/generate"
+        )
+        d = res.get("data") or {}
+        return {
+            "url": str(d.get("url") or ""),
+            "qrcode_key": str(d.get("qrcode_key") or ""),
+        }
+
+    async def poll_qrcode(self, qrcode_key: str) -> Dict[str, Any]:
+        """轮询扫码登录状态；登录成功时自动提取 Cookie 与小号用户信息"""
+        client = self._get_client()
+        resp = await client.get(
+            "https://passport.bilibili.com/x/passport-login/web/qrcode/poll",
+            params={"qrcode_key": qrcode_key},
+        )
+        data = resp.json()
+        d = data.get("data") or {}
+        code = int(d.get("code", -1))
+        msg = str(d.get("message") or "")
+
+        if code == 86101:
+            return {"status": "waiting", "code": code, "message": "等待手机 B 站扫码..."}
+        if code == 86090:
+            return {"status": "scanned", "code": code, "message": "已扫码，请在手机上点击确认登录"}
+        if code == 86038:
+            return {"status": "expired", "code": code, "message": "二维码已失效，请重新生成"}
+        if code != 0:
+            return {"status": "error", "code": code, "message": msg or f"扫码失败 (code={code})"}
+
+        # 登录成功：从 Set-Cookie 与回调 URL 参数提取 SESSDATA / bili_jct / DedeUserID
+        sessdata = resp.cookies.get("SESSDATA") or ""
+        bili_jct = resp.cookies.get("bili_jct") or ""
+        dede_uid = resp.cookies.get("DedeUserID") or ""
+
+        cb_url = str(d.get("url") or "")
+        if cb_url and (not sessdata or not bili_jct or not dede_uid):
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(cb_url).query)
+            sessdata = sessdata or (qs.get("SESSDATA") or [""])[0]
+            bili_jct = bili_jct or (qs.get("bili_jct") or [""])[0]
+            dede_uid = dede_uid or (qs.get("DedeUserID") or [""])[0]
+
+        cookies = self.build_cookies(sessdata, bili_jct, dede_uid)
+        nav_info = await self.check_login_status(cookies)
+        return {
+            "status": "success",
+            "code": 0,
+            "message": "登录成功",
+            "sessdata": sessdata,
+            "bili_jct": bili_jct,
+            "bot_uid": str(nav_info.get("uid") or dede_uid),
+            "bot_name": str(nav_info.get("uname") or ""),
+        }
+
+    async def check_login_status(self, cookies: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+        """校验 Cookie 登录态并返回小号 UID/昵称"""
+        client = self._get_client()
+        resp = await client.get(
+            "https://api.bilibili.com/x/web-interface/nav",
+            cookies=cookies or None,
+        )
+        data = resp.json()
+        d = data.get("data") or {}
+        is_login = bool(d.get("isLogin"))
+        return {
+            "is_login": is_login,
+            "uid": str(d.get("mid") or ""),
+            "uname": str(d.get("uname") or ""),
+            "face": str(d.get("face") or ""),
+        }
+
+    async def resolve_user_by_uid(
+        self, uid: str, cookies: Optional[Dict[str, str]] = None
+    ) -> Dict[str, Any]:
+        """根据 UID 查询 B 站用户昵称（用于绑定大号时自动获取昵称）"""
+        clean_uid = str(uid or "").strip()
+        if not clean_uid.isdigit():
+            raise BilibiliError("B站 UID 必须是纯数字", code=-400)
+        res = await self._get_json(
+            "https://api.bilibili.com/x/web-interface/card",
+            params={"mid": clean_uid, "photo": "false"},
+            cookies=cookies,
+        )
+        card = (res.get("data") or {}).get("card") or {}
+        if not card.get("name"):
+            raise BilibiliError("未查询到该 UID 对应的 B 站用户", code=-404)
+        return {
+            "uid": str(card.get("mid") or clean_uid),
+            "name": str(card.get("name") or ""),
+            "face": str(card.get("face") or ""),
+            "sign": str(card.get("sign") or ""),
+        }
+
+    # ------------------------------------------------------------------
+    # 视频内容抓取（热门 / 分区 / 搜索 / UP主 / 详情 / 热评）
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _normalize_video_item(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        bvid = str(item.get("bvid") or "").strip()
+        if not bvid:
+            return None
+        owner = item.get("owner") or {}
+        stat = item.get("stat") or {}
+        return {
+            "bvid": bvid,
+            "aid": int(item.get("aid") or 0),
+            "title": BilibiliClient._strip_html(item.get("title") or ""),
+            "author": str(owner.get("name") or item.get("author") or ""),
+            "author_uid": str(owner.get("mid") or item.get("mid") or ""),
+            "tname": str(item.get("tname") or item.get("typename") or ""),
+            "desc": str(item.get("desc") or item.get("description") or "").strip()[:300],
+            "view": int(stat.get("view") or item.get("play") or 0),
+            "like": int(stat.get("like") or 0),
+            "url": f"https://www.bilibili.com/video/{bvid}",
+        }
+
+    async def fetch_popular(
+        self, limit: int = 15, cookies: Optional[Dict[str, str]] = None
+    ) -> List[Dict[str, Any]]:
+        res = await self._get_json(
+            "https://api.bilibili.com/x/web-interface/popular",
+            params={"ps": max(5, min(30, limit)), "pn": 1},
+            cookies=cookies,
+        )
+        items = (res.get("data") or {}).get("list") or []
+        out: List[Dict[str, Any]] = []
+        for it in items[:limit]:
+            norm = self._normalize_video_item(it)
+            if norm:
+                out.append(norm)
+        return out
+
+    async def fetch_ranking(
+        self, tid: int = 0, limit: int = 15, cookies: Optional[Dict[str, str]] = None
+    ) -> List[Dict[str, Any]]:
+        res = await self._get_json(
+            "https://api.bilibili.com/x/web-interface/ranking/v2",
+            params={"rid": int(tid), "type": "all"},
+            cookies=cookies,
+        )
+        items = (res.get("data") or {}).get("list") or []
+        out: List[Dict[str, Any]] = []
+        for it in items[:limit]:
+            norm = self._normalize_video_item(it)
+            if norm:
+                out.append(norm)
+        return out
+
+    async def search_videos(
+        self, keyword: str, limit: int = 8, cookies: Optional[Dict[str, str]] = None
+    ) -> List[Dict[str, Any]]:
+        kw = str(keyword or "").strip()
+        if not kw:
+            return []
+        params = await self._sign_wbi(
+            {"search_type": "video", "keyword": kw, "order": "totalrank", "page": 1},
+            cookies=cookies,
+        )
+        res = await self._get_json(
+            "https://api.bilibili.com/x/web-interface/wbi/search/type",
+            params=params,
+            cookies=cookies,
+        )
+        items = (res.get("data") or {}).get("result") or []
+        out: List[Dict[str, Any]] = []
+        for it in items[:limit]:
+            norm = self._normalize_video_item(it)
+            if norm:
+                out.append(norm)
+        return out
+
+    async def fetch_up_videos(
+        self, uid: str, limit: int = 6, cookies: Optional[Dict[str, str]] = None
+    ) -> List[Dict[str, Any]]:
+        mid = str(uid or "").strip()
+        if not mid.isdigit():
+            return []
+        params = await self._sign_wbi(
+            {"mid": mid, "ps": max(1, min(15, limit)), "pn": 1, "order": "pubdate"},
+            cookies=cookies,
+        )
+        res = await self._get_json(
+            "https://api.bilibili.com/x/space/wbi/arc/search",
+            params=params,
+            cookies=cookies,
+        )
+        vlist = (((res.get("data") or {}).get("list") or {}).get("vlist")) or []
+        out: List[Dict[str, Any]] = []
+        for it in vlist[:limit]:
+            norm = self._normalize_video_item(it)
+            if norm:
+                out.append(norm)
+        return out
+
+    async def fetch_video_detail(
+        self, bvid: str = "", aid: int = 0, cookies: Optional[Dict[str, str]] = None
+    ) -> Optional[Dict[str, Any]]:
+        params: Dict[str, Any] = {}
+        if bvid:
+            params["bvid"] = bvid.strip()
+        elif aid:
+            params["aid"] = int(aid)
+        else:
+            return None
+        res = await self._get_json(
+            "https://api.bilibili.com/x/web-interface/view",
+            params=params,
+            cookies=cookies,
+        )
+        d = res.get("data") or {}
+        norm = self._normalize_video_item(d)
+        if not norm:
+            return None
+        norm["aid"] = int(d.get("aid") or norm["aid"])
+        norm["duration"] = int(d.get("duration") or 0)
+        norm["dynamic"] = str(d.get("dynamic") or "").strip()[:150]
+        return norm
+
+    async def fetch_top_comments(
+        self, aid: int, limit: int = 4, cookies: Optional[Dict[str, str]] = None
+    ) -> List[Dict[str, str]]:
+        """拉取视频热评（失败时静默返回空列表，不影响主流程）"""
+        if not aid:
+            return []
+        try:
+            res = await self._get_json(
+                "https://api.bilibili.com/x/v2/reply/main",
+                params={"type": 1, "oid": int(aid), "mode": 3, "ps": max(1, min(10, limit))},
+                cookies=cookies,
+            )
+            replies = (res.get("data") or {}).get("replies") or []
+            out: List[Dict[str, str]] = []
+            for r in replies[:limit]:
+                member = r.get("member") or {}
+                content = (r.get("content") or {}).get("message") or ""
+                if content:
+                    out.append({
+                        "uname": str(member.get("uname") or ""),
+                        "message": str(content).strip()[:160],
+                    })
+            return out
+        except Exception as exc:
+            logger.debug(f"拉取视频 {aid} 热评跳过: {exc}")
+            return []
+
+    # ------------------------------------------------------------------
+    # 消息通知轮询（「回复我的」「@我的」）与评论发表/楼层回复
+    # ------------------------------------------------------------------
+    async def fetch_reply_messages(
+        self, cookies: Dict[str, str], limit: int = 10
+    ) -> List[Dict[str, Any]]:
+        """获取「回复我的」消息列表"""
+        if not cookies.get("SESSDATA"):
+            raise BilibiliAuthError("未配置小号 SESSDATA，无法拉取「回复我的」消息", code=-101)
+        res = await self._get_json(
+            "https://api.bilibili.com/x/msgfeed/reply",
+            params={"platform": "web", "build": 0, "mobi_app": "web"},
+            cookies=cookies,
+        )
+        items = (res.get("data") or {}).get("items") or []
+        out: List[Dict[str, Any]] = []
+        for it in items[:limit]:
+            user = it.get("user") or {}
+            item_info = it.get("item") or {}
+            # 仅处理视频评论区（business_id=1 或 type='reply'）
+            business_id = int(item_info.get("business_id") or 1)
+            if business_id != 1:
+                continue
+            aid = int(item_info.get("subject_id") or 0)
+            if not aid:
+                continue
+            out.append({
+                "msg_id": str(it.get("id") or ""),
+                "msg_type": "reply_me",
+                "reply_time": int(it.get("reply_time") or 0),
+                "sender_uid": str(user.get("mid") or ""),
+                "sender_name": str(user.get("nickname") or ""),
+                "aid": aid,
+                "video_title": str(item_info.get("title") or ""),
+                "uri": str(item_info.get("uri") or ""),
+                "root_rpid": str(item_info.get("root_id") or item_info.get("target_id") or item_info.get("source_id") or "0"),
+                "parent_rpid": str(item_info.get("source_id") or "0"),
+                "incoming_content": str(item_info.get("source_content") or "").strip(),
+                "target_reply_content": str(item_info.get("target_reply_content") or "").strip(),
+            })
+        return out
+
+    async def fetch_at_messages(
+        self, cookies: Dict[str, str], limit: int = 10
+    ) -> List[Dict[str, Any]]:
+        """获取「@我的」消息列表"""
+        if not cookies.get("SESSDATA"):
+            raise BilibiliAuthError("未配置小号 SESSDATA，无法拉取「@我的」消息", code=-101)
+        res = await self._get_json(
+            "https://api.bilibili.com/x/msgfeed/at",
+            params={"platform": "web", "build": 0, "mobi_app": "web"},
+            cookies=cookies,
+        )
+        items = (res.get("data") or {}).get("items") or []
+        out: List[Dict[str, Any]] = []
+        for it in items[:limit]:
+            user = it.get("user") or {}
+            item_info = it.get("item") or {}
+            business_id = int(item_info.get("business_id") or 1)
+            if business_id != 1:
+                continue
+            aid = int(item_info.get("subject_id") or 0)
+            if not aid:
+                continue
+            source_id = str(item_info.get("source_id") or "0")
+            root_id = str(item_info.get("root_id") or "0")
+            # 若为一级评论里 @，root_id 可能为 0，回复该评论时 root 与 parent 均为 source_id
+            effective_root = root_id if root_id and root_id != "0" else source_id
+            out.append({
+                "msg_id": str(it.get("id") or ""),
+                "msg_type": "at_me",
+                "at_time": int(it.get("at_time") or 0),
+                "sender_uid": str(user.get("mid") or ""),
+                "sender_name": str(user.get("nickname") or ""),
+                "aid": aid,
+                "video_title": str(item_info.get("title") or ""),
+                "uri": str(item_info.get("uri") or ""),
+                "root_rpid": effective_root,
+                "parent_rpid": source_id,
+                "incoming_content": str(item_info.get("source_content") or "").strip(),
+            })
+        return out
+
+    async def post_comment(
+        self,
+        aid: int,
+        message: str,
+        cookies: Dict[str, str],
+        root: int = 0,
+        parent: int = 0,
+    ) -> Dict[str, Any]:
+        """发表评论或回复楼层 (/x/v2/reply/add)"""
+        sess = cookies.get("SESSDATA") or ""
+        jct = cookies.get("bili_jct") or ""
+        if not sess or not jct:
+            raise BilibiliAuthError("缺少 SESSDATA 或 bili_jct，无法发表 B 站评论", code=-101)
+        clean_msg = str(message or "").strip()
+        if not clean_msg:
+            raise BilibiliError("评论内容不能为空", code=-400)
+
+        form: Dict[str, Any] = {
+            "type": 1,
+            "oid": int(aid),
+            "message": clean_msg[:500],
+            "plat": 1,
+            "csrf": jct,
+        }
+        if int(root or 0) > 0:
+            form["root"] = int(root)
+        if int(parent or 0) > 0:
+            form["parent"] = int(parent)
+
+        res = await self._post_form_json(
+            "https://api.bilibili.com/x/v2/reply/add",
+            form=form,
+            cookies=cookies,
+        )
+        d = res.get("data") or {}
+        return {
+            "rpid": str(d.get("rpid") or d.get("rpid_str") or ""),
+            "success_toast": str(d.get("success_toast") or ""),
+        }

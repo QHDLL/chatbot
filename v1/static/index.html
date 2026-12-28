@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>角色工坊 · Character Studio</title>
-  <link rel="stylesheet" href="style.css?v=20261228c">
+  <link rel="stylesheet" href="style.css?v=20261228d">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -94,6 +94,10 @@
       <button class="nav-tab" data-tab="tab-proactive">
         <span class="tab-icon">🎲</span>
         <span class="tab-label">主动搭讪与节律</span>
+      </button>
+      <button class="nav-tab" data-tab="tab-bilibili">
+        <span class="tab-icon">📺</span>
+        <span class="tab-label">自动刷B站</span>
       </button>
       <button class="nav-tab" data-tab="tab-bindings">
         <span class="tab-icon">🌐</span>
@@ -1414,6 +1418,216 @@
         </div>
       </div>
 
+      <!-- Tab: 自动刷B站 -->
+      <div class="tab-pane" id="tab-bilibili">
+        <div class="pane-header">
+          <div>
+            <h2>📺 自动刷哔哩哔哩（B站）</h2>
+            <p class="subtitle">让角色自主刷 B 站、只对感兴趣内容评论并 @主人大号、回复路人/主人评论与 @ 视频，并带每日 Token 限额与拟人化“收手机”停刷反应。</p>
+          </div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <button class="btn btn-secondary" id="btn-bili-run-surf">⚡ 立即刷一次</button>
+            <button class="btn btn-secondary" id="btn-bili-run-poll">📬 立即查回复/@</button>
+            <button class="btn btn-primary" id="btn-bili-save">💾 保存配置</button>
+          </div>
+        </div>
+
+        <!-- 实时每日刷视频 Token 限额看板 -->
+        <div class="bili-quota-card">
+          <div class="bili-quota-top">
+            <div>
+              <div class="bili-quota-title">
+                <span>🔋 今日刷站 Token 消耗看板</span>
+                <span class="bili-status-pill" id="bili-quota-badge">加载中...</span>
+                <span class="bili-status-pill pill-warn" id="bili-runtime-alert" style="display:none;"></span>
+              </div>
+              <div class="bili-quota-numbers" id="bili-quota-numbers">0 / 30,000 Tokens（剩余 30,000）</div>
+            </div>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <button class="btn btn-secondary btn-sm" id="btn-bili-refresh">🔄 刷新</button>
+              <button class="btn btn-accent btn-sm" id="btn-bili-reset-quota" title="清空今日刷站 Token 消耗并解除停刷状态">🔓 归还手机（重置今日额度）</button>
+            </div>
+          </div>
+          <div class="bili-progress-track">
+            <div class="bili-progress-fill" id="bili-token-bar" style="width:0%;"></div>
+          </div>
+          <div class="bili-quota-metrics">
+            <span>今日已刷视频：<strong id="bili-stat-videos">0</strong> 个</span>
+            <span>今日主动评论：<strong id="bili-stat-comments">0</strong> 条</span>
+            <span>今日路人回复：<strong id="bili-stat-replies">0</strong> 条</span>
+            <span>输入/输出：<strong id="bili-stat-io">0 / 0</strong></span>
+          </div>
+        </div>
+
+        <div class="bili-grid">
+          <!-- 卡片 1：账号登录与大号绑定 -->
+          <div class="studio-card">
+            <h3>🔑 1. B 站小号登录 & 绑定大号</h3>
+            <div class="bili-account-bar">
+              <div>
+                <div style="font-size:13px; color:var(--text-secondary);">机器人 B 站小号状态</div>
+                <div style="font-size:15px; font-weight:600; margin-top:4px;" id="bili-bot-status">未登录</div>
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button class="btn btn-primary btn-sm" id="btn-bili-qr-open">📱 扫码登录小号</button>
+                <button class="btn btn-secondary btn-sm" id="btn-bili-clear-cookie">退出/解绑</button>
+              </div>
+            </div>
+
+            <div id="bili-qr-box" class="bili-qr-box" style="display:none;">
+              <img id="bili-qr-img" src="" alt="B站扫码登录二维码" />
+              <div id="bili-qr-tip" class="bili-qr-tip">请打开手机 B 站 App 扫码登录小号...</div>
+              <button class="btn btn-secondary btn-sm" id="btn-bili-qr-cancel">取消扫码</button>
+            </div>
+
+            <div class="form-row-2" style="margin-top:12px;">
+              <div class="form-group">
+                <label>手动填写 SESSDATA（可选，留空保持已存凭证）</label>
+                <input type="password" id="bili-sessdata" class="studio-input" placeholder="已扫码登录则无需手填">
+              </div>
+              <div class="form-group">
+                <label>手动填写 bili_jct（发评论必填 CSRF）</label>
+                <input type="password" id="bili-jct" class="studio-input" placeholder="已扫码登录则无需手填">
+              </div>
+            </div>
+
+            <div class="form-row-2" style="margin-top:8px;">
+              <div class="form-group">
+                <label>👑 绑定的 B 站大号（主人 UID）</label>
+                <div style="display:flex; gap:8px;">
+                  <input type="text" id="bili-master-uid" class="studio-input" placeholder="输入主人 B 站数字 UID">
+                  <button class="btn btn-secondary btn-sm" id="btn-bili-resolve-master" style="white-space:nowrap;">🔍 解析昵称</button>
+                </div>
+              </div>
+              <div class="form-group">
+                <label>大号昵称（评论时自动 @ 该昵称）</label>
+                <input type="text" id="bili-master-name" class="studio-input" placeholder="点击解析自动填入，也可手填">
+              </div>
+            </div>
+          </div>
+
+          <!-- 卡片 2：核心开关与拟人化停刷情景 -->
+          <div class="studio-card">
+            <h3>🎛️ 2. 运行开关与每日 Token 限额策略</h3>
+            <div class="bili-toggles-grid">
+              <label class="bili-toggle-item"><input type="checkbox" id="bili-enabled"> <span>启用自动刷 B 站</span></label>
+              <label class="bili-toggle-item"><input type="checkbox" id="bili-dry-run"> <span>🧪 演练模式（仅预览不真发评论）</span></label>
+              <label class="bili-toggle-item"><input type="checkbox" id="bili-at-master"> <span>感兴趣评论时自动 @主人大号</span></label>
+              <label class="bili-toggle-item"><input type="checkbox" id="bili-reply-others"> <span>自动回复别人的评论</span></label>
+              <label class="bili-toggle-item"><input type="checkbox" id="bili-reply-master-at"> <span>浏览主人 @ 的视频并回复主人</span></label>
+              <label class="bili-toggle-item"><input type="checkbox" id="bili-respect-sleep"> <span>遵守角色深夜作息（睡觉不刷）</span></label>
+              <label class="bili-toggle-item"><input type="checkbox" id="bili-inject-prompt"> <span>将刷站见闻与停刷心境注入 QQ 聊天</span></label>
+              <label class="bili-toggle-item"><input type="checkbox" id="bili-qq-sync"> <span>发表高分评论时顺便 QQ 通知主人</span></label>
+            </div>
+
+            <div class="form-row-2" style="margin-top:12px;">
+              <div class="form-group">
+                <label>每日刷视频 Token 上限（0 为不限）</label>
+                <input type="number" id="bili-daily-token-limit" class="studio-input" min="0" step="1000" value="30000">
+              </div>
+              <div class="form-group">
+                <label>额度用尽时的拟人化停刷情景（绝不提 Token）</label>
+                <select id="bili-quota-mode" class="studio-select">
+                  <option value="phone_taken">📱 手机被主人没收/锁进抽屉了</option>
+                  <option value="no_data">📶 手机流量包用光刷不动视频了</option>
+                  <option value="eye_rest">👀 看屏幕太久眼酸被迫休息</option>
+                  <option value="custom">✏️ 自定义人设理由</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-group" id="bili-quota-custom-wrap" style="display:none; margin-top:8px;">
+              <label>自定义拟人化理由（严禁出现 Token/API 等词）</label>
+              <input type="text" id="bili-quota-custom" class="studio-input" placeholder="例如：今天摸鱼刷视频被抓包，手机被扣到明天才能拿回来">
+            </div>
+
+            <label class="bili-toggle-item" style="margin-top:8px;">
+              <input type="checkbox" id="bili-notify-qq-exhausted">
+              <span>📢 今日停刷触发时，让角色主动给主人发 1 条 QQ 消息撒娇/骚扰</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- 卡片 3：兴趣来源与防刷屏配额 -->
+        <div class="studio-card" style="margin-top:16px;">
+          <h3>🧭 3. 刷站兴趣偏好与防风控配额</h3>
+          <div class="bili-toggles-grid" style="margin-bottom:12px;">
+            <label class="bili-toggle-item"><input type="checkbox" class="bili-source-cb" value="popular"> <span>🔥 综合热门</span></label>
+            <label class="bili-toggle-item"><input type="checkbox" class="bili-source-cb" value="ranking"> <span>🏆 分区排行榜</span></label>
+            <label class="bili-toggle-item"><input type="checkbox" class="bili-source-cb" value="search"> <span>🔎 关键词搜索</span></label>
+            <label class="bili-toggle-item"><input type="checkbox" class="bili-source-cb" value="up"> <span>⭐ 关注 UP 主动态</span></label>
+          </div>
+
+          <div class="form-group">
+            <label>偏好分区（勾选后在「分区排行榜」中随机抽取）</label>
+            <div class="bili-chips-wrap" id="bili-partition-chips"></div>
+          </div>
+
+          <div class="form-row-2" style="margin-top:10px;">
+            <div class="form-group">
+              <label>兴趣关键词（用中文或英文逗号分隔）</label>
+              <input type="text" id="bili-keywords" class="studio-input" placeholder="如：猫咪, 美食, 独立游戏, 搞笑">
+            </div>
+            <div class="form-group">
+              <label>关注 UP 主 UID（逗号分隔，可选）</label>
+              <input type="text" id="bili-follow-uids" class="studio-input" placeholder="如：946974, 282994">
+            </div>
+          </div>
+
+          <div class="bili-nums-grid">
+            <div class="form-group">
+              <label>刷站间隔（分钟）</label>
+              <input type="number" id="bili-interval" class="studio-input" min="15" max="1440" value="60">
+            </div>
+            <div class="form-group">
+              <label>随机抖动（分钟）</label>
+              <input type="number" id="bili-jitter" class="studio-input" min="0" max="120" value="15">
+            </div>
+            <div class="form-group">
+              <label>查回复/@间隔（秒）</label>
+              <input type="number" id="bili-poll-sec" class="studio-input" min="60" max="3600" value="180">
+            </div>
+            <div class="form-group">
+              <label>单次精读视频数</label>
+              <input type="number" id="bili-max-videos" class="studio-input" min="1" max="10" value="3">
+            </div>
+            <div class="form-group">
+              <label>评论最低兴趣分 (1~10)</label>
+              <input type="number" id="bili-min-score" class="studio-input" min="1" max="10" value="8">
+            </div>
+            <div class="form-group">
+              <label>每日主动评论上限</label>
+              <input type="number" id="bili-daily-comments" class="studio-input" min="0" max="30" value="5">
+            </div>
+            <div class="form-group">
+              <label>评论冷却（分钟）</label>
+              <input type="number" id="bili-comment-cooldown" class="studio-input" min="5" max="720" value="45">
+            </div>
+            <div class="form-group">
+              <label>每日路人回复上限</label>
+              <input type="number" id="bili-daily-replies" class="studio-input" min="0" max="50" value="15">
+            </div>
+            <div class="form-group">
+              <label>同贴同路人最多互回轮数</label>
+              <input type="number" id="bili-max-turns" class="studio-input" min="1" max="5" value="2">
+            </div>
+          </div>
+        </div>
+
+        <!-- 卡片 4：冲浪见闻与评论互动时间线 -->
+        <div class="studio-card" style="margin-top:16px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+            <div style="display:flex; gap:8px;">
+              <button class="pill active" id="bili-subtab-logs">🎬 刷站见闻日志</button>
+              <button class="pill" id="bili-subtab-interactions">💬 评论与主人@互动</button>
+            </div>
+            <button class="btn btn-secondary btn-sm" id="btn-bili-clear-list">🗑️ 清空当前列表</button>
+          </div>
+          <div id="bili-logs-list" class="bili-timeline"></div>
+          <div id="bili-interactions-list" class="bili-timeline" style="display:none;"></div>
+        </div>
+      </div>
+
     </section>
   </main>
 
@@ -2045,6 +2259,6 @@
 
   <div id="toast-container" class="toast-container"></div>
   <script src="/api/plugin/page/bridge-sdk.js"></script>
-  <script src="app.js?v=20261228d"></script></script>
+  <script src="app.js?v=20261228f"></script>
 </body>
 </html>

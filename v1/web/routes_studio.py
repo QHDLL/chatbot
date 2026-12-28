@@ -10,6 +10,7 @@ from web.routes_studio_characters import router as chars_router
 from web.routes_studio_cognition import router as cog_router
 from web.routes_studio_dispatch import router as dispatch_router
 from web.routes_studio_providers import router as providers_router
+from web.routes_studio_bilibili import router as bilibili_router
 
 router = APIRouter(prefix="/api/studio", tags=["studio"])
 
@@ -18,6 +19,7 @@ router.include_router(chars_router)
 router.include_router(cog_router)
 router.include_router(dispatch_router)
 router.include_router(providers_router)
+router.include_router(bilibili_router)
 
 
 @router.get("/ping")

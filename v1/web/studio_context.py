@@ -14,6 +14,8 @@ from engine import (
     GroupRouter,
     VisionEngine,
     ProactiveEngine,
+    BilibiliClient,
+    BilibiliSurfer,
 )
 
 DB_PATH = Path(__file__).resolve().parent.parent / "data" / "studio.db"
@@ -28,3 +30,5 @@ emoji_matcher = EmojiMatcher(studio_db)
 group_router = GroupRouter(studio_db)
 vision_engine = VisionEngine(studio_db)
 proactive_engine = ProactiveEngine(studio_db, state_machine)
+bilibili_client = BilibiliClient()
+bilibili_surfer = BilibiliSurfer(studio_db, bilibili_client, state_machine, memory_engine)

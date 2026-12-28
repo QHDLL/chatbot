@@ -197,6 +197,103 @@ CREATE TABLE IF NOT EXISTS llm_providers (
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS bilibili_configs (
+    character_id INTEGER PRIMARY KEY,
+    enabled INTEGER DEFAULT 0,
+    dry_run INTEGER DEFAULT 1,
+    bot_uid TEXT DEFAULT '',
+    bot_name TEXT DEFAULT '',
+    cookie_sessdata TEXT DEFAULT '',
+    cookie_bili_jct TEXT DEFAULT '',
+    master_bili_uid TEXT DEFAULT '',
+    master_bili_name TEXT DEFAULT '',
+    interval_minutes INTEGER DEFAULT 60,
+    jitter_minutes INTEGER DEFAULT 15,
+    poll_interval_seconds INTEGER DEFAULT 180,
+    sources TEXT DEFAULT '["popular"]',
+    interest_keywords TEXT DEFAULT '[]',
+    preferred_tids TEXT DEFAULT '[]',
+    follow_uids TEXT DEFAULT '[]',
+    max_videos_per_run INTEGER DEFAULT 3,
+    comment_min_score INTEGER DEFAULT 8,
+    at_master_on_comment INTEGER DEFAULT 1,
+    reply_others_enabled INTEGER DEFAULT 1,
+    reply_master_at_enabled INTEGER DEFAULT 1,
+    daily_comment_limit INTEGER DEFAULT 5,
+    daily_reply_limit INTEGER DEFAULT 15,
+    max_thread_turns_per_user INTEGER DEFAULT 2,
+    comment_cooldown_minutes INTEGER DEFAULT 45,
+    daily_token_limit INTEGER DEFAULT 30000,
+    quota_persona_mode TEXT DEFAULT 'phone_taken',
+    quota_persona_custom TEXT DEFAULT '',
+    notify_qq_on_quota_exhausted INTEGER DEFAULT 1,
+    respect_sleep INTEGER DEFAULT 1,
+    inject_to_prompt INTEGER DEFAULT 1,
+    qq_sync_share_enabled INTEGER DEFAULT 0,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS bilibili_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    character_id INTEGER NOT NULL,
+    source_type TEXT DEFAULT 'surf',
+    bvid TEXT DEFAULT '',
+    aid INTEGER DEFAULT 0,
+    title TEXT DEFAULT '',
+    author TEXT DEFAULT '',
+    tname TEXT DEFAULT '',
+    url TEXT DEFAULT '',
+    summary TEXT DEFAULT '',
+    interest_score INTEGER DEFAULT 0,
+    reaction TEXT DEFAULT '',
+    comment_text TEXT DEFAULT '',
+    comment_rpid TEXT DEFAULT '',
+    comment_status TEXT DEFAULT 'skipped',
+    mood_delta_json TEXT DEFAULT '{}',
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS bilibili_interactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    character_id INTEGER NOT NULL,
+    msg_type TEXT DEFAULT 'reply_me',
+    msg_id TEXT NOT NULL,
+    bvid TEXT DEFAULT '',
+    aid INTEGER DEFAULT 0,
+    video_title TEXT DEFAULT '',
+    root_rpid TEXT DEFAULT '',
+    parent_rpid TEXT DEFAULT '',
+    sender_uid TEXT DEFAULT '',
+    sender_name TEXT DEFAULT '',
+    is_master INTEGER DEFAULT 0,
+    incoming_content TEXT DEFAULT '',
+    reply_content TEXT DEFAULT '',
+    reply_rpid TEXT DEFAULT '',
+    status TEXT DEFAULT 'replied',
+    mood_delta_json TEXT DEFAULT '{}',
+    memory_written INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(character_id, msg_id),
+    FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS bilibili_daily_usage (
+    character_id INTEGER NOT NULL,
+    usage_date TEXT NOT NULL,
+    prompt_tokens INTEGER DEFAULT 0,
+    completion_tokens INTEGER DEFAULT 0,
+    total_tokens INTEGER DEFAULT 0,
+    videos_browsed INTEGER DEFAULT 0,
+    quota_exhausted INTEGER DEFAULT 0,
+    exhausted_notified INTEGER DEFAULT 0,
+    exhausted_at TEXT DEFAULT '',
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (character_id, usage_date),
+    FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
+);
 """
 
 BUILTIN_LLM_PROVIDERS: List[Dict[str, Any]] = [
@@ -1883,6 +1980,679 @@ class StudioDatabase:
             )
             await db.commit()
         return await self.get_llm_provider(pid, include_secret=False)
+
+    # =========================================================================
+    # 自动刷哔哩哔哩（B站）配置、日志、互动与每日 Token 消耗管理
+    # =========================================================================
+
+    @staticmethod
+    def _default_bilibili_config(char_id: int) -> Dict[str, Any]:
+        return {
+            "character_id": int(char_id),
+            "enabled": 0,
+            "dry_run": 1,
+            "bot_uid": "",
+            "bot_name": "",
+            "cookie_sessdata": "",
+            "cookie_bili_jct": "",
+            "master_bili_uid": "",
+            "master_bili_name": "",
+            "interval_minutes": 60,
+            "jitter_minutes": 15,
+            "poll_interval_seconds": 180,
+            "sources": ["popular"],
+            "interest_keywords": [],
+            "preferred_tids": [],
+            "follow_uids": [],
+            "max_videos_per_run": 3,
+            "comment_min_score": 8,
+            "at_master_on_comment": 1,
+            "reply_others_enabled": 1,
+            "reply_master_at_enabled": 1,
+            "daily_comment_limit": 5,
+            "daily_reply_limit": 15,
+            "max_thread_turns_per_user": 2,
+            "comment_cooldown_minutes": 45,
+            "daily_token_limit": 30000,
+            "quota_persona_mode": "phone_taken",
+            "quota_persona_custom": "",
+            "notify_qq_on_quota_exhausted": 1,
+            "respect_sleep": 1,
+            "inject_to_prompt": 1,
+            "qq_sync_share_enabled": 0,
+            "updated_at": "",
+        }
+
+    @staticmethod
+    def _format_bilibili_config(row: Dict[str, Any], include_secret: bool = False) -> Dict[str, Any]:
+        cfg = dict(row)
+        for jkey, default_val in (
+            ("sources", ["popular"]),
+            ("interest_keywords", []),
+            ("preferred_tids", []),
+            ("follow_uids", []),
+        ):
+            raw = cfg.get(jkey)
+            if isinstance(raw, str):
+                try:
+                    parsed = json.loads(raw)
+                    cfg[jkey] = parsed if isinstance(parsed, list) else default_val
+                except Exception:
+                    cfg[jkey] = default_val
+            elif not isinstance(raw, list):
+                cfg[jkey] = default_val
+
+        has_sess = bool((cfg.get("cookie_sessdata") or "").strip())
+        has_jct = bool((cfg.get("cookie_bili_jct") or "").strip())
+        cfg["has_cookie"] = has_sess and has_jct
+        cfg["has_sessdata"] = has_sess
+        cfg["has_bili_jct"] = has_jct
+        if not include_secret:
+            cfg["cookie_sessdata"] = ""
+            cfg["cookie_bili_jct"] = ""
+        return cfg
+
+    async def get_bilibili_config(
+        self, char_id: int, include_secret: bool = False
+    ) -> Dict[str, Any]:
+        cid = int(char_id)
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM bilibili_configs WHERE character_id = ?", (cid,)
+            ) as cur:
+                row = await cur.fetchone()
+        if not row:
+            return self._format_bilibili_config(
+                self._default_bilibili_config(cid), include_secret=include_secret
+            )
+        return self._format_bilibili_config(dict(row), include_secret=include_secret)
+
+    async def list_enabled_bilibili_configs(
+        self, include_secret: bool = True
+    ) -> List[Dict[str, Any]]:
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM bilibili_configs WHERE enabled = 1 ORDER BY character_id ASC"
+            ) as cur:
+                rows = await cur.fetchall()
+        return [
+            self._format_bilibili_config(dict(r), include_secret=include_secret)
+            for r in rows
+        ]
+
+    async def upsert_bilibili_config(
+        self, char_id: int, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        cid = int(char_id)
+        existing = await self.get_bilibili_config(cid, include_secret=True)
+        merged = dict(existing)
+
+        json_fields = {"sources", "interest_keywords", "preferred_tids", "follow_uids"}
+        int_fields = {
+            "enabled", "dry_run", "interval_minutes", "jitter_minutes",
+            "poll_interval_seconds", "max_videos_per_run", "comment_min_score",
+            "at_master_on_comment", "reply_others_enabled", "reply_master_at_enabled",
+            "daily_comment_limit", "daily_reply_limit", "max_thread_turns_per_user",
+            "comment_cooldown_minutes", "daily_token_limit",
+            "notify_qq_on_quota_exhausted", "respect_sleep", "inject_to_prompt",
+            "qq_sync_share_enabled",
+        }
+        str_fields = {
+            "bot_uid", "bot_name", "master_bili_uid", "master_bili_name",
+            "quota_persona_mode", "quota_persona_custom",
+        }
+
+        for k in int_fields:
+            if k in data and data[k] is not None:
+                merged[k] = int(data[k])
+        for k in str_fields:
+            if k in data and data[k] is not None:
+                merged[k] = str(data[k]).strip()
+        for k in json_fields:
+            if k in data and data[k] is not None:
+                val = data[k]
+                if isinstance(val, list):
+                    merged[k] = [str(x).strip() for x in val if str(x).strip()]
+                elif isinstance(val, str):
+                    try:
+                        parsed = json.loads(val)
+                        merged[k] = parsed if isinstance(parsed, list) else []
+                    except Exception:
+                        merged[k] = [x.strip() for x in val.split(",") if x.strip()]
+
+        # 凭证字段：非空覆盖，显式 clear_cookie=True 时清空，空串保留原值
+        if data.get("clear_cookie"):
+            merged["cookie_sessdata"] = ""
+            merged["cookie_bili_jct"] = ""
+            merged["bot_uid"] = ""
+            merged["bot_name"] = ""
+        else:
+            if "cookie_sessdata" in data and str(data["cookie_sessdata"] or "").strip():
+                merged["cookie_sessdata"] = str(data["cookie_sessdata"]).strip()
+            if "cookie_bili_jct" in data and str(data["cookie_bili_jct"] or "").strip():
+                merged["cookie_bili_jct"] = str(data["cookie_bili_jct"]).strip()
+
+        # 参数安全边界约束
+        merged["interval_minutes"] = max(15, min(1440, int(merged.get("interval_minutes", 60))))
+        merged["jitter_minutes"] = max(0, min(120, int(merged.get("jitter_minutes", 15))))
+        merged["poll_interval_seconds"] = max(60, min(3600, int(merged.get("poll_interval_seconds", 180))))
+        merged["max_videos_per_run"] = max(1, min(10, int(merged.get("max_videos_per_run", 3))))
+        merged["comment_min_score"] = max(1, min(10, int(merged.get("comment_min_score", 8))))
+        merged["daily_comment_limit"] = max(0, min(30, int(merged.get("daily_comment_limit", 5))))
+        merged["daily_reply_limit"] = max(0, min(50, int(merged.get("daily_reply_limit", 15))))
+        merged["max_thread_turns_per_user"] = max(1, min(5, int(merged.get("max_thread_turns_per_user", 2))))
+        merged["comment_cooldown_minutes"] = max(5, min(720, int(merged.get("comment_cooldown_minutes", 45))))
+        merged["daily_token_limit"] = max(0, int(merged.get("daily_token_limit", 30000)))
+        if not merged.get("sources"):
+            merged["sources"] = ["popular"]
+
+        now = datetime.now(timezone.utc).isoformat()
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute(
+                """INSERT INTO bilibili_configs (
+                    character_id, enabled, dry_run, bot_uid, bot_name,
+                    cookie_sessdata, cookie_bili_jct, master_bili_uid, master_bili_name,
+                    interval_minutes, jitter_minutes, poll_interval_seconds,
+                    sources, interest_keywords, preferred_tids, follow_uids,
+                    max_videos_per_run, comment_min_score, at_master_on_comment,
+                    reply_others_enabled, reply_master_at_enabled,
+                    daily_comment_limit, daily_reply_limit, max_thread_turns_per_user,
+                    comment_cooldown_minutes, daily_token_limit,
+                    quota_persona_mode, quota_persona_custom, notify_qq_on_quota_exhausted,
+                    respect_sleep, inject_to_prompt, qq_sync_share_enabled, updated_at
+                ) VALUES (
+                    ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?,
+                    ?, ?, ?,
+                    ?, ?, ?, ?,
+                    ?, ?, ?,
+                    ?, ?,
+                    ?, ?, ?,
+                    ?, ?,
+                    ?, ?, ?,
+                    ?, ?, ?, ?
+                )
+                ON CONFLICT(character_id) DO UPDATE SET
+                    enabled = excluded.enabled,
+                    dry_run = excluded.dry_run,
+                    bot_uid = excluded.bot_uid,
+                    bot_name = excluded.bot_name,
+                    cookie_sessdata = excluded.cookie_sessdata,
+                    cookie_bili_jct = excluded.cookie_bili_jct,
+                    master_bili_uid = excluded.master_bili_uid,
+                    master_bili_name = excluded.master_bili_name,
+                    interval_minutes = excluded.interval_minutes,
+                    jitter_minutes = excluded.jitter_minutes,
+                    poll_interval_seconds = excluded.poll_interval_seconds,
+                    sources = excluded.sources,
+                    interest_keywords = excluded.interest_keywords,
+                    preferred_tids = excluded.preferred_tids,
+                    follow_uids = excluded.follow_uids,
+                    max_videos_per_run = excluded.max_videos_per_run,
+                    comment_min_score = excluded.comment_min_score,
+                    at_master_on_comment = excluded.at_master_on_comment,
+                    reply_others_enabled = excluded.reply_others_enabled,
+                    reply_master_at_enabled = excluded.reply_master_at_enabled,
+                    daily_comment_limit = excluded.daily_comment_limit,
+                    daily_reply_limit = excluded.daily_reply_limit,
+                    max_thread_turns_per_user = excluded.max_thread_turns_per_user,
+                    comment_cooldown_minutes = excluded.comment_cooldown_minutes,
+                    daily_token_limit = excluded.daily_token_limit,
+                    quota_persona_mode = excluded.quota_persona_mode,
+                    quota_persona_custom = excluded.quota_persona_custom,
+                    notify_qq_on_quota_exhausted = excluded.notify_qq_on_quota_exhausted,
+                    respect_sleep = excluded.respect_sleep,
+                    inject_to_prompt = excluded.inject_to_prompt,
+                    qq_sync_share_enabled = excluded.qq_sync_share_enabled,
+                    updated_at = excluded.updated_at""",
+                (
+                    cid,
+                    merged["enabled"],
+                    merged["dry_run"],
+                    merged["bot_uid"],
+                    merged["bot_name"],
+                    merged["cookie_sessdata"],
+                    merged["cookie_bili_jct"],
+                    merged["master_bili_uid"],
+                    merged["master_bili_name"],
+                    merged["interval_minutes"],
+                    merged["jitter_minutes"],
+                    merged["poll_interval_seconds"],
+                    json.dumps(merged["sources"], ensure_ascii=False),
+                    json.dumps(merged["interest_keywords"], ensure_ascii=False),
+                    json.dumps(merged["preferred_tids"], ensure_ascii=False),
+                    json.dumps(merged["follow_uids"], ensure_ascii=False),
+                    merged["max_videos_per_run"],
+                    merged["comment_min_score"],
+                    merged["at_master_on_comment"],
+                    merged["reply_others_enabled"],
+                    merged["reply_master_at_enabled"],
+                    merged["daily_comment_limit"],
+                    merged["daily_reply_limit"],
+                    merged["max_thread_turns_per_user"],
+                    merged["comment_cooldown_minutes"],
+                    merged["daily_token_limit"],
+                    merged["quota_persona_mode"],
+                    merged["quota_persona_custom"],
+                    merged["notify_qq_on_quota_exhausted"],
+                    merged["respect_sleep"],
+                    merged["inject_to_prompt"],
+                    merged["qq_sync_share_enabled"],
+                    now,
+                ),
+            )
+            # 若调高每日限额或设为 0（不限），且当前用量未超新上限，自动解除今日停刷标记
+            today = datetime.now().strftime("%Y-%m-%d")
+            new_limit = merged["daily_token_limit"]
+            if new_limit == 0:
+                await db.execute(
+                    """UPDATE bilibili_daily_usage
+                    SET quota_exhausted = 0, updated_at = ?
+                    WHERE character_id = ? AND usage_date = ?""",
+                    (now, cid, today),
+                )
+            else:
+                await db.execute(
+                    """UPDATE bilibili_daily_usage
+                    SET quota_exhausted = CASE WHEN total_tokens >= ? THEN 1 ELSE 0 END,
+                        updated_at = ?
+                    WHERE character_id = ? AND usage_date = ?""",
+                    (new_limit, now, cid, today),
+                )
+            await db.commit()
+
+        return await self.get_bilibili_config(cid, include_secret=False)
+
+    async def get_bilibili_daily_usage(
+        self, char_id: int, usage_date: Optional[str] = None
+    ) -> Dict[str, Any]:
+        cid = int(char_id)
+        day = usage_date or datetime.now().strftime("%Y-%m-%d")
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM bilibili_daily_usage WHERE character_id = ? AND usage_date = ?",
+                (cid, day),
+            ) as cur:
+                row = await cur.fetchone()
+        if not row:
+            return {
+                "character_id": cid,
+                "usage_date": day,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "videos_browsed": 0,
+                "quota_exhausted": 0,
+                "exhausted_notified": 0,
+                "exhausted_at": "",
+                "updated_at": "",
+            }
+        return dict(row)
+
+    async def add_bilibili_token_usage(
+        self,
+        char_id: int,
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        total_tokens: int = 0,
+        videos_inc: int = 0,
+        usage_date: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        cid = int(char_id)
+        day = usage_date or datetime.now().strftime("%Y-%m-%d")
+        pt = max(0, int(prompt_tokens or 0))
+        ct = max(0, int(completion_tokens or 0))
+        tt = max(pt + ct, int(total_tokens or 0))
+        vi = max(0, int(videos_inc or 0))
+        now = datetime.now(timezone.utc).isoformat()
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute(
+                """INSERT INTO bilibili_daily_usage (
+                    character_id, usage_date, prompt_tokens, completion_tokens,
+                    total_tokens, videos_browsed, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(character_id, usage_date) DO UPDATE SET
+                    prompt_tokens = prompt_tokens + excluded.prompt_tokens,
+                    completion_tokens = completion_tokens + excluded.completion_tokens,
+                    total_tokens = total_tokens + excluded.total_tokens,
+                    videos_browsed = videos_browsed + excluded.videos_browsed,
+                    updated_at = excluded.updated_at""",
+                (cid, day, pt, ct, tt, vi, now),
+            )
+            await db.commit()
+        return await self.get_bilibili_daily_usage(cid, day)
+
+    async def mark_bilibili_quota_exhausted(
+        self,
+        char_id: int,
+        notified: Optional[bool] = None,
+        usage_date: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        cid = int(char_id)
+        day = usage_date or datetime.now().strftime("%Y-%m-%d")
+        now = datetime.now(timezone.utc).isoformat()
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute(
+                """INSERT INTO bilibili_daily_usage (
+                    character_id, usage_date, quota_exhausted, exhausted_notified,
+                    exhausted_at, updated_at
+                ) VALUES (?, ?, 1, ?, ?, ?)
+                ON CONFLICT(character_id, usage_date) DO UPDATE SET
+                    quota_exhausted = 1,
+                    exhausted_notified = CASE
+                        WHEN ? IS NOT NULL THEN ?
+                        ELSE exhausted_notified
+                    END,
+                    exhausted_at = CASE
+                        WHEN exhausted_at = '' THEN excluded.exhausted_at
+                        ELSE exhausted_at
+                    END,
+                    updated_at = excluded.updated_at""",
+                (
+                    cid,
+                    day,
+                    1 if notified else 0,
+                    now,
+                    now,
+                    None if notified is None else (1 if notified else 0),
+                    None if notified is None else (1 if notified else 0),
+                ),
+            )
+            await db.commit()
+        return await self.get_bilibili_daily_usage(cid, day)
+
+    async def reset_bilibili_daily_usage(
+        self, char_id: int, usage_date: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """重置当日刷站 Token 消耗与停刷状态（面板「归还手机 / 补充流量」）"""
+        cid = int(char_id)
+        day = usage_date or datetime.now().strftime("%Y-%m-%d")
+        now = datetime.now(timezone.utc).isoformat()
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute(
+                """INSERT INTO bilibili_daily_usage (
+                    character_id, usage_date, prompt_tokens, completion_tokens,
+                    total_tokens, videos_browsed, quota_exhausted, exhausted_notified,
+                    exhausted_at, updated_at
+                ) VALUES (?, ?, 0, 0, 0, 0, 0, 0, '', ?)
+                ON CONFLICT(character_id, usage_date) DO UPDATE SET
+                    prompt_tokens = 0,
+                    completion_tokens = 0,
+                    total_tokens = 0,
+                    videos_browsed = 0,
+                    quota_exhausted = 0,
+                    exhausted_notified = 0,
+                    exhausted_at = '',
+                    updated_at = excluded.updated_at""",
+                (cid, day, now),
+            )
+            await db.commit()
+        return await self.get_bilibili_daily_usage(cid, day)
+
+    async def has_seen_bilibili_bvid(
+        self, char_id: int, bvid: str, within_days: int = 7
+    ) -> bool:
+        cid = int(char_id)
+        bv = str(bvid or "").strip()
+        if not bv:
+            return False
+        async with aiosqlite.connect(self.db_path) as db:
+            async with db.execute(
+                """SELECT 1 FROM bilibili_logs
+                WHERE character_id = ? AND bvid = ?
+                  AND datetime(created_at) >= datetime('now', ?)
+                LIMIT 1""",
+                (cid, bv, f"-{int(within_days)} days"),
+            ) as cur:
+                return (await cur.fetchone()) is not None
+
+    async def add_bilibili_log(self, char_id: int, data: Dict[str, Any]) -> int:
+        cid = int(char_id)
+        now = datetime.now(timezone.utc).isoformat()
+        mood_delta = data.get("mood_delta") or {}
+        if not isinstance(mood_delta, str):
+            mood_delta = json.dumps(mood_delta, ensure_ascii=False)
+        async with aiosqlite.connect(self.db_path) as db:
+            cur = await db.execute(
+                """INSERT INTO bilibili_logs (
+                    character_id, source_type, bvid, aid, title, author, tname,
+                    url, summary, interest_score, reaction, comment_text,
+                    comment_rpid, comment_status, mood_delta_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    cid,
+                    str(data.get("source_type") or "surf"),
+                    str(data.get("bvid") or ""),
+                    int(data.get("aid") or 0),
+                    str(data.get("title") or ""),
+                    str(data.get("author") or ""),
+                    str(data.get("tname") or ""),
+                    str(data.get("url") or ""),
+                    str(data.get("summary") or ""),
+                    int(data.get("interest_score") or 0),
+                    str(data.get("reaction") or ""),
+                    str(data.get("comment_text") or ""),
+                    str(data.get("comment_rpid") or ""),
+                    str(data.get("comment_status") or "skipped"),
+                    mood_delta,
+                    now,
+                ),
+            )
+            row_id = cur.lastrowid or 0
+            # 自动裁剪保留最近 200 条
+            await db.execute(
+                """DELETE FROM bilibili_logs
+                WHERE character_id = ? AND id NOT IN (
+                    SELECT id FROM bilibili_logs
+                    WHERE character_id = ?
+                    ORDER BY id DESC LIMIT 200
+                )""",
+                (cid, cid),
+            )
+            await db.commit()
+            return row_id
+
+    async def get_bilibili_logs(
+        self, char_id: int, limit: int = 30
+    ) -> List[Dict[str, Any]]:
+        cid = int(char_id)
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                """SELECT * FROM bilibili_logs
+                WHERE character_id = ?
+                ORDER BY id DESC LIMIT ?""",
+                (cid, max(1, min(200, int(limit)))),
+            ) as cur:
+                rows = await cur.fetchall()
+        res: List[Dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["mood_delta"] = json.loads(d.get("mood_delta_json") or "{}")
+            except Exception:
+                d["mood_delta"] = {}
+            res.append(d)
+        return res
+
+    async def get_recent_bilibili_highlights(
+        self, char_id: int, hours: int = 24, limit: int = 2
+    ) -> List[Dict[str, Any]]:
+        cid = int(char_id)
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                """SELECT * FROM bilibili_logs
+                WHERE character_id = ?
+                  AND datetime(created_at) >= datetime('now', ?)
+                ORDER BY (CASE WHEN source_type = 'master_at' THEN 1 ELSE 0 END) DESC,
+                         interest_score DESC, id DESC
+                LIMIT ?""",
+                (cid, f"-{int(hours)} hours", max(1, min(10, int(limit)))),
+            ) as cur:
+                rows = await cur.fetchall()
+        return [dict(r) for r in rows]
+
+    async def delete_bilibili_log(self, log_id: int) -> bool:
+        async with aiosqlite.connect(self.db_path) as db:
+            cur = await db.execute("DELETE FROM bilibili_logs WHERE id = ?", (int(log_id),))
+            await db.commit()
+            return cur.rowcount > 0
+
+    async def clear_bilibili_logs(self, char_id: int) -> int:
+        async with aiosqlite.connect(self.db_path) as db:
+            cur = await db.execute(
+                "DELETE FROM bilibili_logs WHERE character_id = ?", (int(char_id),)
+            )
+            await db.commit()
+            return cur.rowcount
+
+    async def count_today_bilibili_comments(self, char_id: int) -> int:
+        cid = int(char_id)
+        today_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        async with aiosqlite.connect(self.db_path) as db:
+            async with db.execute(
+                """SELECT COUNT(*) FROM bilibili_logs
+                WHERE character_id = ?
+                  AND comment_status IN ('posted', 'dry_run')
+                  AND created_at LIKE ?""",
+                (cid, f"{today_prefix}%"),
+            ) as cur:
+                row = await cur.fetchone()
+                return int(row[0]) if row else 0
+
+    async def get_last_bilibili_comment_time(self, char_id: int) -> Optional[str]:
+        cid = int(char_id)
+        async with aiosqlite.connect(self.db_path) as db:
+            async with db.execute(
+                """SELECT created_at FROM bilibili_logs
+                WHERE character_id = ? AND comment_status IN ('posted', 'dry_run')
+                ORDER BY id DESC LIMIT 1""",
+                (cid,),
+            ) as cur:
+                row = await cur.fetchone()
+                return str(row[0]) if row and row[0] else None
+
+    async def has_bilibili_interaction_msg(self, char_id: int, msg_id: str) -> bool:
+        cid = int(char_id)
+        mid = str(msg_id or "").strip()
+        if not mid:
+            return False
+        async with aiosqlite.connect(self.db_path) as db:
+            async with db.execute(
+                "SELECT 1 FROM bilibili_interactions WHERE character_id = ? AND msg_id = ? LIMIT 1",
+                (cid, mid),
+            ) as cur:
+                return (await cur.fetchone()) is not None
+
+    async def count_today_stranger_replies(self, char_id: int) -> int:
+        cid = int(char_id)
+        today_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        async with aiosqlite.connect(self.db_path) as db:
+            async with db.execute(
+                """SELECT COUNT(*) FROM bilibili_interactions
+                WHERE character_id = ? AND is_master = 0
+                  AND status IN ('replied', 'dry_run')
+                  AND created_at LIKE ?""",
+                (cid, f"{today_prefix}%"),
+            ) as cur:
+                row = await cur.fetchone()
+                return int(row[0]) if row else 0
+
+    async def count_thread_user_replies(
+        self, char_id: int, aid: int, sender_uid: str
+    ) -> int:
+        cid = int(char_id)
+        async with aiosqlite.connect(self.db_path) as db:
+            async with db.execute(
+                """SELECT COUNT(*) FROM bilibili_interactions
+                WHERE character_id = ? AND aid = ? AND sender_uid = ?
+                  AND status IN ('replied', 'dry_run')""",
+                (cid, int(aid or 0), str(sender_uid or "")),
+            ) as cur:
+                row = await cur.fetchone()
+                return int(row[0]) if row else 0
+
+    async def add_bilibili_interaction(self, char_id: int, data: Dict[str, Any]) -> int:
+        cid = int(char_id)
+        now = datetime.now(timezone.utc).isoformat()
+        mood_delta = data.get("mood_delta") or {}
+        if not isinstance(mood_delta, str):
+            mood_delta = json.dumps(mood_delta, ensure_ascii=False)
+        async with aiosqlite.connect(self.db_path) as db:
+            cur = await db.execute(
+                """INSERT OR IGNORE INTO bilibili_interactions (
+                    character_id, msg_type, msg_id, bvid, aid, video_title,
+                    root_rpid, parent_rpid, sender_uid, sender_name, is_master,
+                    incoming_content, reply_content, reply_rpid, status,
+                    mood_delta_json, memory_written, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    cid,
+                    str(data.get("msg_type") or "reply_me"),
+                    str(data.get("msg_id") or ""),
+                    str(data.get("bvid") or ""),
+                    int(data.get("aid") or 0),
+                    str(data.get("video_title") or ""),
+                    str(data.get("root_rpid") or ""),
+                    str(data.get("parent_rpid") or ""),
+                    str(data.get("sender_uid") or ""),
+                    str(data.get("sender_name") or ""),
+                    1 if data.get("is_master") else 0,
+                    str(data.get("incoming_content") or ""),
+                    str(data.get("reply_content") or ""),
+                    str(data.get("reply_rpid") or ""),
+                    str(data.get("status") or "replied"),
+                    mood_delta,
+                    1 if data.get("memory_written") else 0,
+                    now,
+                ),
+            )
+            await db.commit()
+            return cur.lastrowid or 0
+
+    async def get_bilibili_interactions(
+        self, char_id: int, limit: int = 30
+    ) -> List[Dict[str, Any]]:
+        cid = int(char_id)
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                """SELECT * FROM bilibili_interactions
+                WHERE character_id = ?
+                ORDER BY id DESC LIMIT ?""",
+                (cid, max(1, min(200, int(limit)))),
+            ) as cur:
+                rows = await cur.fetchall()
+        res: List[Dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["mood_delta"] = json.loads(d.get("mood_delta_json") or "{}")
+            except Exception:
+                d["mood_delta"] = {}
+            res.append(d)
+        return res
+
+    async def delete_bilibili_interaction(self, interaction_id: int) -> bool:
+        async with aiosqlite.connect(self.db_path) as db:
+            cur = await db.execute(
+                "DELETE FROM bilibili_interactions WHERE id = ?", (int(interaction_id),)
+            )
+            await db.commit()
+            return cur.rowcount > 0
+
+    async def clear_bilibili_interactions(self, char_id: int) -> int:
+        async with aiosqlite.connect(self.db_path) as db:
+            cur = await db.execute(
+                "DELETE FROM bilibili_interactions WHERE character_id = ?", (int(char_id),)
+            )
+            await db.commit()
+            return cur.rowcount
+
 
 
 

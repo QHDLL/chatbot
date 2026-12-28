@@ -8,6 +8,8 @@ from .group_router import GroupRouter
 from .vision_engine import VisionEngine, CoreImage
 from .proactive_engine import ProactiveEngine
 from .debounce_queue import debounce_queue
+from .bilibili_client import BilibiliClient
+from .bilibili_surfer import BilibiliSurfer
 
 __all__ = [
     "StateMachine",
@@ -21,4 +23,6 @@ __all__ = [
     "CoreImage",
     "ProactiveEngine",
     "debounce_queue",
+    "BilibiliClient",
+    "BilibiliSurfer",
 ]

@@ -153,8 +153,8 @@ class PromptAssembler:
         mood = await self.state_machine.get_or_init_mood(char_id)
 
         mood_summary = (
-            f"开心:{mood.get('happy',50)} | 委屈:{mood.get('sad',10)} | "
-            f"傲娇:{mood.get('tsundere',40)} | 摸鱼:{mood.get('chill',60)} | "
+            f"开心:{mood.get('happy',50)} | 委屈:{mood.get('wronged', mood.get('sad', 10))} | "
+            f"傲娇:{mood.get('tsundere',40)} | 摸鱼:{mood.get('lazy', mood.get('chill', 60))} | "
             f"感动:{mood.get('touched',20)} | 害羞:{mood.get('shy',15)} | 警惕:{mood.get('alert',20)}"
         )
 
@@ -234,6 +234,38 @@ class PromptAssembler:
 💡【时间感知法则】：时刻拥有与现实同步的时间知觉，严禁无视当前现实具体时间，严禁时空错乱。
 （请根据当前情绪能量槽的分布微调语气，傲娇高时要嘴硬，摸鱼高时要犯懒，开心高时要神采奕奕）。"""
         sections.append(layer_2)
+
+        # 注入 B 站冲浪见闻与今日拟人化停刷心境（如被收手机/没流量）
+        try:
+            bili_cfg = await self.db.get_bilibili_config(char_id, include_secret=False)
+            if bool(bili_cfg.get("inject_to_prompt", 1)):
+                bili_lines: List[str] = []
+                bili_usage = await self.db.get_bilibili_daily_usage(char_id)
+                if int(bili_usage.get("quota_exhausted") or 0) == 1:
+                    from engine.bilibili_surfer import get_quota_persona_hint
+                    reason_hint = get_quota_persona_hint(bili_cfg)
+                    bili_lines.append(
+                        f"- 【今日小插曲/心境】：{reason_hint}。你心里还惦记着这事，聊天时可顺嘴向主人撒娇抱怨或求通融，"
+                        f"但绝对严禁说出“Token”“额度”“API”等任何出戏的技术词汇！"
+                    )
+                highlights = await self.db.get_recent_bilibili_highlights(char_id, hours=24, limit=2)
+                for h in highlights:
+                    tag = "主人专门@你看的B站视频" if h.get("source_type") == "master_at" else "你刚在B站刷到的视频"
+                    title = str(h.get("title") or "").strip()
+                    summary = str(h.get("summary") or "").strip()
+                    react = str(h.get("reaction") or "").strip()
+                    if title:
+                        note = summary if (summary and summary != react) else ""
+                        detail_text = f"{note}（心声：{react}）" if (note and react) else (note or react)
+                        bili_lines.append(f"- {tag}《{title}》：{detail_text}")
+                if bili_lines:
+                    sections.append(
+                        "【📺 你最近的 B 站冲浪见闻与当下心境】\n"
+                        "（以下是你近期刷B站的真实经历，不必每句话都硬扯，聊到相关话题或想主动分享/撒娇时再自然提起）：\n"
+                        + "\n".join(bili_lines)
+                    )
+        except Exception as exc:
+            logger.debug(f"注入 B 站见闻跳过: {exc}")
 
         # ==========================================
         # 3. 第三层：动态 Few-Shot 语气纠偏样本

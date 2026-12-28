@@ -15,8 +15,27 @@ from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger("chatbot.engine.StateMachine")
 
-# 7 维情绪标准键
+# 7 维情绪标准键（兼容数据库真实列名）
 MOOD_KEYS = ["happy", "sad", "tsundere", "chill", "touched", "shy", "alert"]
+DB_MOOD_KEYS = ["happy", "wronged", "tsundere", "lazy", "touched", "shy", "alert"]
+MOOD_KEY_ALIASES = {
+    "sad": "wronged",
+    "chill": "lazy",
+    "wronged": "wronged",
+    "lazy": "lazy",
+    "happy": "happy",
+    "tsundere": "tsundere",
+    "touched": "touched",
+    "shy": "shy",
+    "alert": "alert",
+}
+
+# 外部事件（如刷 B 站视频/评论）的分级情绪影响限幅配置
+EXTERNAL_MOOD_TIERS = {
+    "video": {"step_limit": 3, "deadband": 1, "daily_cap": 8},
+    "stranger_comment": {"step_limit": 4, "deadband": 1, "daily_cap": 10},
+    "master_comment": {"step_limit": 15, "deadband": 2, "daily_cap": 0},  # 0 表示遵循常规极值阻尼，无额外日上限
+}
 
 
 class StateMachine:
@@ -26,6 +45,8 @@ class StateMachine:
         self._token_counters: Dict[int, int] = {}
         # 记录角色上次对话日期 (YYYY-MM-DD) 用于隔夜余温判定
         self._last_active_date: Dict[int, str] = {}
+        # 记录外部来源（video / stranger_comment）每日各维度累计情绪变动量: {(char_id, tier, date): {mood_key: abs_sum}}
+        self._external_daily_budget: Dict[Tuple[int, str, str], Dict[str, int]] = {}
 
     def get_token_fullness_state(self, character_id: int, character_config: Dict[str, Any]) -> Tuple[str, str]:
         """依据 Token 累加值计算饱腹感生理阶段
@@ -237,3 +258,69 @@ class StateMachine:
                 val = int(change_str) if change_str else 10
                 deltas[mood_name] = deltas.get(mood_name, 0) + val
         return deltas
+
+    async def apply_external_mood_delta(
+        self,
+        character_id: int,
+        raw_delta: Dict[str, Any],
+        source_tier: str = "video",
+    ) -> Dict[str, int]:
+        """按外部来源等级施加受限幅与每日上限保护的七维情绪微调
+        source_tier:
+          - 'video': 刷视频产生的微幅影响（单次 <= ±3，每日每维度累计 <= ±8）
+          - 'stranger_comment': 路人评论产生的轻度影响（单次 <= ±4，每日每维度累计 <= ±10）
+          - 'master_comment': 主人评论/艾特产生的高权重影响（单次 <= ±15，走常规极值阻尼）
+        返回实际生效的各维度变化量字典。
+        """
+        if not isinstance(raw_delta, dict) or not raw_delta:
+            return {}
+
+        tier_cfg = EXTERNAL_MOOD_TIERS.get(source_tier, EXTERNAL_MOOD_TIERS["video"])
+        step_limit = int(tier_cfg["step_limit"])
+        deadband = int(tier_cfg["deadband"])
+        daily_cap = int(tier_cfg["daily_cap"])
+
+        mood_record = await self.get_or_init_mood(character_id)
+        damping_coeff = float(mood_record.get("extreme_damping", 0.6))
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        budget_key = (int(character_id), source_tier, today_str)
+        used_today = self._external_daily_budget.setdefault(budget_key, {})
+
+        applied: Dict[str, int] = {}
+        changed = False
+
+        for raw_k, raw_v in raw_delta.items():
+            db_key = MOOD_KEY_ALIASES.get(str(raw_k).strip().lower())
+            if not db_key or db_key not in DB_MOOD_KEYS:
+                continue
+            try:
+                delta_val = int(round(float(raw_v)))
+            except Exception:
+                continue
+            if delta_val == 0:
+                continue
+
+            # 每日累计限幅校验（video / stranger_comment）
+            if daily_cap > 0:
+                already = used_today.get(db_key, 0)
+                remain = max(0, daily_cap - already)
+                if remain <= 0:
+                    continue
+                if abs(delta_val) > remain:
+                    delta_val = remain if delta_val > 0 else -remain
+
+            cur_val = int(round(float(mood_record.get(db_key, 30.0))))
+            new_val = self.apply_four_gates(
+                cur_val, delta_val, step_limit=step_limit, deadband=deadband, damping_coeff=damping_coeff
+            )
+            actual_diff = new_val - cur_val
+            if actual_diff != 0:
+                mood_record[db_key] = float(new_val)
+                applied[db_key] = actual_diff
+                if daily_cap > 0:
+                    used_today[db_key] = used_today.get(db_key, 0) + abs(actual_diff)
+                changed = True
+
+        if changed:
+            await self.db.update_mood(character_id, mood_record)
+        return applied

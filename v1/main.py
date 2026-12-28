@@ -145,15 +145,26 @@ def first_run_setup():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("正在初始化数据库与迁移...")
-    from web.studio_context import studio_db
+    from web.studio_context import studio_db, bilibili_surfer
     await studio_db.init_db()
     await init_db()
 
     logger.info("正在建立 NapCat (OneBot v11) 事件监听通道...")
     onebot_client.set_event_handler(event_dispatcher.handle_raw_event)
-    asyncio.create_task(onebot_client.connect_loop())
-    yield
-    logger.info("服务安全退出中...")
+    onebot_task = asyncio.create_task(onebot_client.connect_loop())
+
+    bilibili_surfer.start()
+    try:
+        yield
+    finally:
+        logger.info("服务安全退出中...")
+        await bilibili_surfer.stop()
+        if not onebot_task.done():
+            onebot_task.cancel()
+            try:
+                await onebot_task
+            except asyncio.CancelledError:
+                pass
 
 
 def main():
