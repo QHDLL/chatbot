@@ -64,6 +64,11 @@
         <span class="tab-label">角色档案墙</span>
         <span class="tab-count" id="count-chars">1</span>
       </button>
+      <button class="nav-tab" data-tab="tab-providers">
+        <span class="tab-icon">🔌</span>
+        <span class="tab-label">模型与服务商</span>
+        <span class="tab-count" id="count-providers">0</span>
+      </button>
       <button class="nav-tab" data-tab="tab-persona">
         <span class="tab-icon">👤</span>
         <span class="tab-label">人设与性格滑块</span>
@@ -131,6 +136,88 @@
         </div>
       </div>
 
+      <!-- Tab 1.5: 多服务商 API Key 与热切换管理 -->
+      <div class="tab-pane" id="tab-providers">
+        <div class="pane-header">
+          <div>
+            <h2>模型与服务商</h2>
+            <p class="subtitle">填入各提供商的 API 密钥即可使用其模型，支持保存多个自定义中转站/校内接口并一键热切换。</p>
+          </div>
+          <div class="btn-group">
+            <span class="provider-active-pill" id="provider-active-summary">当前启用：加载中...</span>
+            <button class="btn btn-secondary" id="btn-refresh-providers">🔄 刷新列表</button>
+          </div>
+        </div>
+
+        <!-- 已配置的服务商卡片列表（点击“编辑”就地展开内联编辑区） -->
+        <div class="provider-list" id="provider-list">
+          <!-- 动态渲染 -->
+        </div>
+
+        <!-- 底部新增服务商面板（第三方模型提供商 / 自定义模型 API 双 Tab） -->
+        <div class="provider-add-card">
+          <div class="provider-seg-tabs">
+            <button type="button" class="provider-seg-btn" id="btn-add-tab-preset" data-mode="preset">第三方模型提供商</button>
+            <button type="button" class="provider-seg-btn active" id="btn-add-tab-custom" data-mode="custom">自定义模型 API</button>
+          </div>
+
+          <!-- 第三方模型提供商快捷预设区 -->
+          <div id="add-provider-preset-pane" style="display:none;">
+            <p class="provider-add-desc">点击下方常见第三方提供商快速填充默认地址与模型目录，再填入 API 密钥即可保存。</p>
+            <div class="provider-preset-grid" id="provider-preset-grid">
+              <!-- 动态渲染预设按钮 -->
+            </div>
+          </div>
+
+          <!-- 自定义模型 API 表单 -->
+          <div id="add-provider-custom-pane">
+            <p class="provider-add-desc">连接中转站、自部署服务或其他兼容 OpenAI / Anthropic 协议的接口，需填写 API 地址、协议和模型。</p>
+
+            <div class="provider-form-group">
+              <label for="new-provider-id">Provider ID <span class="required">*</span></label>
+              <input type="text" id="new-provider-id" class="studio-input" placeholder="acme-gateway" autocomplete="off">
+              <p class="field-hint">以小写字母开头的标识，仅含小写字母、数字、下划线或连字符，在系统中唯一标识该提供商。</p>
+            </div>
+
+            <div class="provider-form-group">
+              <label for="new-provider-name">显示名称 <span class="required">*</span></label>
+              <input type="text" id="new-provider-name" class="studio-input" placeholder="例如：学校官网 / 我的中转站" autocomplete="off">
+            </div>
+
+            <div class="provider-form-row">
+              <div class="provider-form-group flex-2">
+                <label for="new-provider-url">API 地址 (Base URL) <span class="required">*</span></label>
+                <input type="text" id="new-provider-url" class="studio-input" placeholder="https://api.example.com/v1" autocomplete="off">
+              </div>
+              <div class="provider-form-group flex-1">
+                <label for="new-provider-protocol">API 协议</label>
+                <select id="new-provider-protocol" class="studio-select" style="width:100%;">
+                  <option value="openai_chat">OpenAI Chat Completions</option>
+                  <option value="openai_responses">OpenAI Responses</option>
+                  <option value="anthropic">Anthropic Messages</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="provider-form-row">
+              <div class="provider-form-group flex-2">
+                <label for="new-provider-key">API 密钥</label>
+                <input type="password" id="new-provider-key" class="studio-input" placeholder="sk-...（可先留空稍后编辑）" autocomplete="off">
+              </div>
+              <div class="provider-form-group flex-1">
+                <label for="new-provider-model">初始模型 ID</label>
+                <input type="text" id="new-provider-model" class="studio-input" placeholder="例如：DeepSeek-V4.1-Flash" autocomplete="off">
+              </div>
+            </div>
+
+            <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
+              <button type="button" class="btn btn-secondary" id="btn-fetch-new-provider-models">🔍 获取可用模型</button>
+              <button type="button" class="btn btn-primary" id="btn-add-provider-submit">➕ 保存并添加服务商</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Tab 2: 人设与性格滑块 -->
       <div class="tab-pane" id="tab-persona">
         <div class="pane-header">
@@ -187,6 +274,23 @@
 
           <!-- 云端 API 配置区 -->
           <div id="section-char-cloud-config">
+            <!-- 多服务商快速联动选择栏 -->
+            <div class="form-row" style="background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.25); padding: 10px 14px; border-radius: 8px; margin-bottom: 12px; align-items: flex-end; gap: 12px;">
+              <div class="form-group flex-2" style="margin-bottom:0;">
+                <label for="select-char-provider-id" style="color:var(--accent-cyan);">🔌 服务商来源（支持多服务商热切换）</label>
+                <select id="select-char-provider-id" class="studio-select" style="width:100%;">
+                  <option value="global">🔄 跟随全局当前启用服务商（推荐 · 支持一键热切换）</option>
+                  <option value="">✏️ 手动单独填写（仅当前角色）</option>
+                </select>
+              </div>
+              <div class="form-group flex-1" id="wrap-char-provider-model" style="margin-bottom:0; display:none;">
+                <label for="select-char-provider-model">快捷选择该服务商模型</label>
+                <select id="select-char-provider-model" class="studio-select" style="width:100%;"></select>
+              </div>
+              <button type="button" class="btn btn-secondary" id="btn-goto-providers" style="white-space:nowrap;">⚙️ 管理服务商</button>
+            </div>
+
+            <div id="wrap-char-manual-cloud-fields">
             <div class="form-row">
               <div class="form-group flex-2">
                 <label>API 接口地址 (Base URL) <span class="required">*</span></label>
@@ -210,6 +314,7 @@
                 <label>模型名称 (Model) <span class="required">*</span></label>
                 <input type="text" id="input-char-model-name" class="studio-input" placeholder="deepseek-chat">
               </div>
+            </div>
             </div>
 
             <div class="form-row mt-2" style="align-items:flex-end;">

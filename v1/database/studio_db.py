@@ -182,7 +182,74 @@ CREATE TABLE IF NOT EXISTS quick_keywords (
     enabled INTEGER NOT NULL DEFAULT 1,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS llm_providers (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    base_url TEXT NOT NULL,
+    api_key TEXT DEFAULT '',
+    protocol TEXT DEFAULT 'openai_chat', -- openai_chat | openai_responses | anthropic
+    models TEXT DEFAULT '[]', -- JSON array: [{"id": "...", "name": "..."}]
+    default_model TEXT DEFAULT '',
+    is_builtin INTEGER DEFAULT 0,
+    is_active INTEGER DEFAULT 0,
+    sort_order INTEGER DEFAULT 100,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
 """
+
+BUILTIN_LLM_PROVIDERS: List[Dict[str, Any]] = [
+    {
+        "id": "deepseek",
+        "name": "DeepSeek",
+        "base_url": "https://api.deepseek.com/v1",
+        "protocol": "openai_chat",
+        "models": [
+            {"id": "deepseek-chat", "name": "DeepSeek-V3 (deepseek-chat)"},
+            {"id": "deepseek-reasoner", "name": "DeepSeek-R1 (deepseek-reasoner)"},
+        ],
+        "default_model": "deepseek-chat",
+        "sort_order": 10,
+    },
+    {
+        "id": "siliconflow",
+        "name": "硅基流动 (SiliconFlow)",
+        "base_url": "https://api.siliconflow.cn/v1",
+        "protocol": "openai_chat",
+        "models": [
+            {"id": "deepseek-ai/DeepSeek-V3", "name": "DeepSeek-V3"},
+            {"id": "deepseek-ai/DeepSeek-R1", "name": "DeepSeek-R1"},
+            {"id": "Qwen/Qwen2.5-72B-Instruct", "name": "Qwen2.5-72B-Instruct"},
+        ],
+        "default_model": "deepseek-ai/DeepSeek-V3",
+        "sort_order": 20,
+    },
+    {
+        "id": "openai",
+        "name": "OpenAI",
+        "base_url": "https://api.openai.com/v1",
+        "protocol": "openai_chat",
+        "models": [
+            {"id": "gpt-4o-mini", "name": "GPT-4o mini"},
+            {"id": "gpt-4o", "name": "GPT-4o"},
+        ],
+        "default_model": "gpt-4o-mini",
+        "sort_order": 30,
+    },
+    {
+        "id": "moonshot",
+        "name": "Kimi (Moonshot)",
+        "base_url": "https://api.moonshot.cn/v1",
+        "protocol": "openai_chat",
+        "models": [
+            {"id": "moonshot-v1-8k", "name": "Moonshot v1 8K"},
+            {"id": "moonshot-v1-32k", "name": "Moonshot v1 32K"},
+        ],
+        "default_model": "moonshot-v1-8k",
+        "sort_order": 40,
+    },
+]
 
 DEFAULT_DAFEIYU_PERSONA = """【角色身份与世界观】
 你是一条贪吃、怕麻烦、嘴硬心软但格外重感情的大肥鱼（DSH）。你生活在水里，但总想偷偷溜上岸摸鱼吃好吃的。
@@ -278,6 +345,8 @@ class StudioDatabase:
                 await db.execute("ALTER TABLE characters ADD COLUMN emoji_reference_image TEXT DEFAULT ''")
             if "time_gap_threshold_minutes" not in columns:
                 await db.execute("ALTER TABLE characters ADD COLUMN time_gap_threshold_minutes INTEGER DEFAULT 30")
+            if "llm_provider_id" not in columns:
+                await db.execute("ALTER TABLE characters ADD COLUMN llm_provider_id TEXT DEFAULT ''")
 
             # 初始化基础全局设置
             await db.execute("INSERT OR IGNORE INTO global_settings (key, value) VALUES ('group_whitelist_mode', '1')")
@@ -294,6 +363,7 @@ class StudioDatabase:
             await db.execute("INSERT OR IGNORE INTO global_settings (key, value) VALUES ('proactive_quiet_end', '08:00')")
             await db.commit()
             await self._seed_default_character(db)
+            await self._seed_builtin_providers(db)
 
     async def _seed_default_character(self, db: aiosqlite.Connection):
         """若角色表为空，自动插入预设角色『大肥鱼』与初始台词、心情配置"""
@@ -409,6 +479,7 @@ class StudioDatabase:
 
         # 语言模型与任务配置
         d["llm_provider"] = d.get("llm_provider") or "cloud"
+        d["llm_provider_id"] = str(d.get("llm_provider_id") or "").strip()
         d["llm_api_url"] = d.get("llm_api_url") or "https://api.deepseek.com"
         d["llm_api_key"] = d.get("llm_api_key") or ""
         d["llm_model"] = d.get("llm_model") or "deepseek-chat"
@@ -515,6 +586,7 @@ class StudioDatabase:
 
         # 语言模型与任务降级配置
         llm_provider = char_data.get("llm_provider", "cloud")
+        llm_provider_id = str(char_data.get("llm_provider_id") or "").strip()
         llm_api_url = char_data.get("llm_api_url", "https://api.deepseek.com")
         llm_api_key = char_data.get("llm_api_key", "")
         llm_model = char_data.get("llm_model", "deepseek-chat")
@@ -557,7 +629,7 @@ class StudioDatabase:
                         reply_throttle_seconds = ?, group_quote_reply = ?, friend_buffer_seconds = ?,
                         enable_multi_message = ?, split_max_chars = ?, max_split_messages = ?,
                         split_delay_seconds = ?,
-                        llm_provider = ?, llm_api_url = ?, llm_api_key = ?, llm_model = ?,
+                        llm_provider = ?, llm_provider_id = ?, llm_api_url = ?, llm_api_key = ?, llm_model = ?,
                         llm_temperature = ?, llm_max_tokens = ?, llm_is_multimodal = ?,
                         fallback_enabled = ?, fallback_ollama_host = ?, fallback_ollama_model = ?,
                         fallback_is_multimodal = ?,
@@ -599,6 +671,7 @@ class StudioDatabase:
                         max_split_messages,
                         split_delay_seconds,
                         llm_provider,
+                        llm_provider_id,
                         llm_api_url,
                         llm_api_key,
                         llm_model,
@@ -633,14 +706,14 @@ class StudioDatabase:
                         reply_throttle_seconds, group_quote_reply, friend_buffer_seconds,
                         enable_multi_message, split_max_chars, max_split_messages,
                         split_delay_seconds,
-                        llm_provider, llm_api_url, llm_api_key, llm_model,
+                        llm_provider, llm_provider_id, llm_api_url, llm_api_key, llm_model,
                         llm_temperature, llm_max_tokens, llm_is_multimodal,
                         fallback_enabled, fallback_ollama_host, fallback_ollama_model,
                         fallback_is_multimodal,
                         visual_description, visual_images, emoji_reference_image,
                         time_gap_threshold_minutes,
                         created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         char_data["name"],
                         char_data.get("avatar", ""),
@@ -675,6 +748,7 @@ class StudioDatabase:
                         max_split_messages,
                         split_delay_seconds,
                         llm_provider,
+                        llm_provider_id,
                         llm_api_url,
                         llm_api_key,
                         llm_model,
@@ -1526,6 +1600,293 @@ class StudioDatabase:
             await self.set_setting("emoji_gen_prompt_suffix", str(data["prompt_suffix"]).strip())
         if "size" in data:
             await self.set_setting("emoji_gen_size", str(data["size"]).strip())
+
+    # ==========================================
+    # 多服务商 LLM 提供商配置与热切换 (LLM Providers)
+    # ==========================================
+    @staticmethod
+    def _mask_api_key(key: str) -> str:
+        key = (key or "").strip()
+        if not key:
+            return ""
+        if len(key) <= 8:
+            return "****"
+        return f"{key[:4]}{'*' * min(12, len(key) - 8)}{key[-4:]}"
+
+    @staticmethod
+    def _normalize_models(raw_models: Any) -> List[Dict[str, str]]:
+        if isinstance(raw_models, str):
+            try:
+                raw_models = json.loads(raw_models)
+            except Exception:
+                raw_models = []
+        result: List[Dict[str, str]] = []
+        seen = set()
+        if isinstance(raw_models, list):
+            for item in raw_models:
+                if isinstance(item, str):
+                    mid = item.strip()
+                    mname = mid
+                elif isinstance(item, dict):
+                    mid = str(item.get("id") or item.get("model") or "").strip()
+                    mname = str(item.get("name") or item.get("label") or mid).strip()
+                else:
+                    continue
+                if mid and mid not in seen:
+                    seen.add(mid)
+                    result.append({"id": mid, "name": mname or mid})
+        return result
+
+    def _parse_provider_row(self, row: Any, include_secret: bool = False) -> Dict[str, Any]:
+        d = dict(row)
+        raw_key = str(d.get("api_key") or "").strip()
+        models = self._normalize_models(d.get("models"))
+        default_model = str(d.get("default_model") or "").strip()
+        if not default_model and models:
+            default_model = models[0]["id"]
+        res = {
+            "id": str(d.get("id") or "").strip(),
+            "name": str(d.get("name") or "").strip(),
+            "base_url": str(d.get("base_url") or "").strip(),
+            "protocol": str(d.get("protocol") or "openai_chat").strip(),
+            "models": models,
+            "default_model": default_model,
+            "is_builtin": bool(d.get("is_builtin", 0)),
+            "is_active": bool(d.get("is_active", 0)),
+            "sort_order": int(d.get("sort_order", 100)),
+            "has_key": bool(raw_key),
+            "api_key_masked": self._mask_api_key(raw_key),
+            "created_at": d.get("created_at") or "",
+            "updated_at": d.get("updated_at") or "",
+        }
+        if include_secret:
+            res["api_key"] = raw_key
+        return res
+
+    async def _seed_builtin_providers(self, db: aiosqlite.Connection):
+        """首次初始化默认内置服务商（如 DeepSeek/硅基流动/OpenAI/Kimi），并兼容同步旧 config.json 的 Key"""
+        now = datetime.now(timezone.utc).isoformat()
+        for item in BUILTIN_LLM_PROVIDERS:
+            await db.execute(
+                """INSERT OR IGNORE INTO llm_providers (
+                    id, name, base_url, api_key, protocol, models, default_model,
+                    is_builtin, is_active, sort_order, created_at, updated_at
+                ) VALUES (?, ?, ?, '', ?, ?, ?, 1, 0, ?, ?, ?)""",
+                (
+                    item["id"],
+                    item["name"],
+                    item["base_url"],
+                    item["protocol"],
+                    json.dumps(item["models"], ensure_ascii=False),
+                    item["default_model"],
+                    item["sort_order"],
+                    now,
+                    now,
+                ),
+            )
+
+        # 若尚无激活服务商，检查旧 config.json 是否有已填的 api_key 并自动设为默认
+        async with db.execute("SELECT COUNT(*) FROM llm_providers WHERE is_active = 1") as cur:
+            active_cnt = (await cur.fetchone())[0]
+        if active_cnt == 0:
+            try:
+                from config import config as global_cfg
+                old_key = str(global_cfg.get("ai", "api_key") or "").strip()
+                old_url = str(global_cfg.get("ai", "api_url") or "").strip()
+                old_model = str(global_cfg.get("ai", "model") or "").strip()
+                if old_key and "deepseek" in old_url.lower():
+                    await db.execute(
+                        "UPDATE llm_providers SET api_key = ?, default_model = COALESCE(NULLIF(?, ''), default_model), is_active = 1 WHERE id = 'deepseek'",
+                        (old_key, old_model),
+                    )
+                else:
+                    await db.execute("UPDATE llm_providers SET is_active = 1 WHERE id = 'deepseek'")
+            except Exception:
+                await db.execute("UPDATE llm_providers SET is_active = 1 WHERE id = 'deepseek'")
+        await db.commit()
+
+    async def get_llm_providers(self, include_secret: bool = False) -> List[Dict[str, Any]]:
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM llm_providers ORDER BY is_builtin DESC, sort_order ASC, created_at ASC"
+            ) as cursor:
+                rows = await cursor.fetchall()
+                return [self._parse_provider_row(r, include_secret=include_secret) for r in rows]
+
+    async def get_llm_provider(self, provider_id: str, include_secret: bool = False) -> Optional[Dict[str, Any]]:
+        pid = str(provider_id or "").strip()
+        if not pid:
+            return None
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute("SELECT * FROM llm_providers WHERE id = ?", (pid,)) as cursor:
+                row = await cursor.fetchone()
+                return self._parse_provider_row(row, include_secret=include_secret) if row else None
+
+    async def get_active_llm_provider(self, include_secret: bool = True) -> Optional[Dict[str, Any]]:
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM llm_providers WHERE is_active = 1 LIMIT 1"
+            ) as cursor:
+                row = await cursor.fetchone()
+                if row:
+                    return self._parse_provider_row(row, include_secret=include_secret)
+            async with db.execute(
+                "SELECT * FROM llm_providers ORDER BY sort_order ASC, created_at ASC LIMIT 1"
+            ) as cursor:
+                row = await cursor.fetchone()
+                return self._parse_provider_row(row, include_secret=include_secret) if row else None
+
+    async def save_llm_provider(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        pid = str(data.get("id") or "").strip().lower()
+        name = str(data.get("name") or "").strip() or pid
+        base_url = str(data.get("base_url") or "").strip().rstrip("/")
+        protocol = str(data.get("protocol") or "openai_chat").strip()
+        if protocol not in ("openai_chat", "openai_responses", "anthropic"):
+            protocol = "openai_chat"
+        models = self._normalize_models(data.get("models"))
+        default_model = str(data.get("default_model") or "").strip()
+        if not default_model and models:
+            default_model = models[0]["id"]
+        elif default_model and all(m["id"] != default_model for m in models):
+            models.insert(0, {"id": default_model, "name": default_model})
+
+        now = datetime.now(timezone.utc).isoformat()
+        incoming_key = data.get("api_key")
+        clear_key = bool(data.get("clear_api_key", False))
+
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute("SELECT * FROM llm_providers WHERE id = ?", (pid,)) as cursor:
+                existing = await cursor.fetchone()
+
+            if existing:
+                old_key = str(existing["api_key"] or "")
+                if clear_key:
+                    final_key = ""
+                elif incoming_key is not None and str(incoming_key).strip() != "":
+                    final_key = str(incoming_key).strip()
+                else:
+                    final_key = old_key
+
+                await db.execute(
+                    """UPDATE llm_providers SET
+                        name = ?, base_url = ?, api_key = ?, protocol = ?,
+                        models = ?, default_model = ?, updated_at = ?
+                    WHERE id = ?""",
+                    (
+                        name,
+                        base_url or existing["base_url"],
+                        final_key,
+                        protocol,
+                        json.dumps(models, ensure_ascii=False),
+                        default_model,
+                        now,
+                        pid,
+                    ),
+                )
+            else:
+                final_key = "" if clear_key else str(incoming_key or "").strip()
+                await db.execute(
+                    """INSERT INTO llm_providers (
+                        id, name, base_url, api_key, protocol, models, default_model,
+                        is_builtin, is_active, sort_order, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 100, ?, ?)""",
+                    (
+                        pid,
+                        name,
+                        base_url,
+                        final_key,
+                        protocol,
+                        json.dumps(models, ensure_ascii=False),
+                        default_model,
+                        now,
+                        now,
+                    ),
+                )
+            await db.commit()
+
+        saved = await self.get_llm_provider(pid, include_secret=False)
+        return saved or {}
+
+    async def delete_llm_provider(self, provider_id: str) -> bool:
+        pid = str(provider_id or "").strip()
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute("SELECT is_builtin, is_active FROM llm_providers WHERE id = ?", (pid,)) as cur:
+                row = await cur.fetchone()
+            if not row:
+                return False
+            if row["is_builtin"]:
+                raise ValueError("内置模型提供商不可删除")
+
+            was_active = bool(row["is_active"])
+            await db.execute("DELETE FROM llm_providers WHERE id = ?", (pid,))
+            # 若有角色绑定该服务商，自动切回全局跟随
+            await db.execute(
+                "UPDATE characters SET llm_provider_id = 'global' WHERE llm_provider_id = ?",
+                (pid,),
+            )
+            if was_active:
+                await db.execute(
+                    """UPDATE llm_providers SET is_active = 1
+                    WHERE id = (
+                        SELECT id FROM llm_providers
+                        ORDER BY (CASE WHEN api_key != '' THEN 0 ELSE 1 END), sort_order ASC
+                        LIMIT 1
+                    )"""
+                )
+            await db.commit()
+            return True
+
+    async def activate_llm_provider(
+        self, provider_id: str, default_model: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
+        pid = str(provider_id or "").strip()
+        now = datetime.now(timezone.utc).isoformat()
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute("SELECT * FROM llm_providers WHERE id = ?", (pid,)) as cur:
+                row = await cur.fetchone()
+            if not row:
+                return None
+
+            await db.execute("UPDATE llm_providers SET is_active = 0")
+            if default_model and default_model.strip():
+                await db.execute(
+                    "UPDATE llm_providers SET is_active = 1, default_model = ?, updated_at = ? WHERE id = ?",
+                    (default_model.strip(), now, pid),
+                )
+            else:
+                await db.execute(
+                    "UPDATE llm_providers SET is_active = 1, updated_at = ? WHERE id = ?",
+                    (now, pid),
+                )
+            await db.commit()
+
+        return await self.get_llm_provider(pid, include_secret=True)
+
+    async def reset_builtin_provider_models(self, provider_id: str) -> Optional[Dict[str, Any]]:
+        pid = str(provider_id or "").strip()
+        preset = next((x for x in BUILTIN_LLM_PROVIDERS if x["id"] == pid), None)
+        if not preset:
+            return None
+        now = datetime.now(timezone.utc).isoformat()
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute(
+                "UPDATE llm_providers SET models = ?, default_model = ?, updated_at = ? WHERE id = ?",
+                (
+                    json.dumps(preset["models"], ensure_ascii=False),
+                    preset["default_model"],
+                    now,
+                    pid,
+                ),
+            )
+            await db.commit()
+        return await self.get_llm_provider(pid, include_secret=False)
+
 
 
 

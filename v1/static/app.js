@@ -115,6 +115,10 @@ const state = {
   bindings: [],
   ollamaStatus: null,
   currentVisualImages: [],
+  providers: [],
+  activeProviderId: "",
+  editingProviderId: null,
+  providerDrafts: {},
 };
 
 // ==========================================
@@ -409,12 +413,19 @@ async function selectCharacter(charId) {
   if (rLocal) rLocal.checked = !isCloud;
 
   // 云端字段
+  const providerSelEl = document.getElementById("select-char-provider-id");
+  if (providerSelEl) {
+    const pidVal = detail.llm_provider_id || "";
+    providerSelEl.value = pidVal;
+    if (providerSelEl.value !== pidVal) providerSelEl.value = "";
+  }
   const cloudUrlEl = document.getElementById("input-char-api-url");
   if (cloudUrlEl) cloudUrlEl.value = isCloud ? (detail.llm_api_url || "https://api.deepseek.com") : "https://api.deepseek.com";
   const cloudKeyEl = document.getElementById("input-char-api-key");
   if (cloudKeyEl) cloudKeyEl.value = detail.llm_api_key || "";
   const cloudModelEl = document.getElementById("input-char-model-name");
   if (cloudModelEl) cloudModelEl.value = isCloud ? (detail.llm_model || "deepseek-chat") : "deepseek-chat";
+  syncCharProviderSelectionUI();
   const cloudTempEl = document.getElementById("input-char-temperature");
   if (cloudTempEl) cloudTempEl.value = isCloud ? (detail.llm_temperature ?? 0.7) : 0.7;
   const cloudTokensEl = document.getElementById("input-char-max-tokens");
@@ -1181,6 +1192,7 @@ function setupEventListeners() {
 
       const payload = {
         provider: isCloud ? "cloud" : "local",
+        provider_id: isCloud ? (document.getElementById("select-char-provider-id")?.value || "") : "",
         api_url: isCloud ? (document.getElementById("input-char-api-url")?.value.trim() || "") : (document.getElementById("input-char-local-host")?.value.trim() || ""),
         api_key: isCloud ? (document.getElementById("input-char-api-key")?.value.trim() || "") : "",
         model: isCloud ? (document.getElementById("input-char-model-name")?.value.trim() || "") : (document.getElementById("input-char-local-model")?.value.trim() || ""),
@@ -1294,6 +1306,7 @@ function setupEventListeners() {
       }
       const isCloud = document.getElementById("radio-provider-cloud")?.checked ?? true;
       const provider = isCloud ? "cloud" : "local";
+      const llm_provider_id = isCloud ? (document.getElementById("select-char-provider-id")?.value || "") : "";
       let llm_api_url = "";
       let llm_api_key = "";
       let llm_model = "";
@@ -1341,6 +1354,7 @@ function setupEventListeners() {
         emoji_reference_image: document.getElementById("input-char-emoji-ref-val")?.value?.trim() || "",
         // 🤖 角色专属驱动大模型与优雅降级配置
         llm_provider: provider,
+        llm_provider_id,
         llm_api_url,
         llm_api_key,
         llm_model,
@@ -3618,11 +3632,13 @@ async function initApp() {
 
   // 2. 绑定 UI 事件与所有弹窗
   setupEventListeners();
+  setupProviderEvents();
 
   // 3. 并行初始化各业务模块
   await Promise.allSettled([
     probeNapCatStatus(),
     probeOllama(),
+    loadProviders(),
     loadVisionSettings(),
     loadCharacters(),
     loadSettings(),
@@ -3648,3 +3664,676 @@ async function initApp() {
 
 document.addEventListener("DOMContentLoaded", initApp);
 
+
+
+// ==========================================
+// 7. 多服务商 API Key 与热切换管理 (Providers)
+// ==========================================
+const THIRD_PARTY_PROVIDER_PRESETS = [
+  {
+    id: "deepseek-alt",
+    name: "DeepSeek 备用",
+    base_url: "https://api.deepseek.com/v1",
+    protocol: "openai_chat",
+    model: "deepseek-chat",
+  },
+  {
+    id: "zhipu",
+    name: "智谱 GLM",
+    base_url: "https://open.bigmodel.cn/api/paas/v4",
+    protocol: "openai_chat",
+    model: "glm-4-flash",
+  },
+  {
+    id: "qwen",
+    name: "通义千问 (DashScope)",
+    base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    protocol: "openai_chat",
+    model: "qwen-plus",
+  },
+  {
+    id: "openrouter",
+    name: "OpenRouter",
+    base_url: "https://openrouter.ai/api/v1",
+    protocol: "openai_chat",
+    model: "deepseek/deepseek-chat",
+  },
+  {
+    id: "anthropic",
+    name: "Anthropic (Claude)",
+    base_url: "https://api.anthropic.com/v1",
+    protocol: "anthropic",
+    model: "claude-3-5-sonnet-20241022",
+  },
+  {
+    id: "gemini-openai",
+    name: "Google Gemini (OpenAI 兼容)",
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
+    protocol: "openai_chat",
+    model: "gemini-2.5-flash",
+  },
+];
+
+async function loadProviders() {
+  try {
+    const res = await api.get("api/studio/providers");
+    if (!res || !Array.isArray(res.providers)) return;
+    state.providers = res.providers;
+    state.activeProviderId = res.active_provider_id || "";
+
+    const cntEl = document.getElementById("count-providers");
+    if (cntEl) cntEl.textContent = String(state.providers.length);
+
+    const active = state.providers.find((p) => p.is_active);
+    const summaryEl = document.getElementById("provider-active-summary");
+    if (summaryEl) {
+      if (active) {
+        summaryEl.textContent = `当前启用：${active.name} · ${active.default_model || "未设模型"}`;
+      } else {
+        summaryEl.textContent = "当前启用：未选择";
+      }
+    }
+
+    renderProviderList();
+    populateCharProviderDropdown();
+  } catch (err) {
+    console.error("Failed to load providers:", err);
+  }
+}
+
+function populateCharProviderDropdown() {
+  const sel = document.getElementById("select-char-provider-id");
+  if (!sel) return;
+  const prevVal = state.activeChar?.llm_provider_id ?? sel.value;
+  const active = state.providers.find((p) => p.is_active);
+  const activeHint = active ? `（当前：${active.name} / ${active.default_model || "默认"}）` : "";
+
+  let html = `<option value="global">🔄 跟随全局当前启用服务商${escapeHtml(activeHint)}</option>`;
+  state.providers.forEach((p) => {
+    const dot = p.has_key ? "🟢" : "🔴";
+    html += `<option value="${escapeHtml(p.id)}">${dot} ${escapeHtml(p.name)} (${escapeHtml(p.id)})</option>`;
+  });
+  html += `<option value="">✏️ 手动单独填写（仅当前角色）</option>`;
+  sel.innerHTML = html;
+
+  if (prevVal !== undefined && prevVal !== null) {
+    sel.value = prevVal;
+    if (sel.value !== prevVal) sel.value = "";
+  }
+  syncCharProviderSelectionUI();
+}
+
+function syncCharProviderSelectionUI() {
+  const sel = document.getElementById("select-char-provider-id");
+  const manualWrap = document.getElementById("wrap-char-manual-cloud-fields");
+  const modelWrap = document.getElementById("wrap-char-provider-model");
+  const modelSel = document.getElementById("select-char-provider-model");
+  if (!sel) return;
+
+  const val = sel.value;
+  if (val === "global") {
+    if (manualWrap) manualWrap.style.display = "none";
+    if (modelWrap) modelWrap.style.display = "none";
+    return;
+  }
+
+  if (val) {
+    const target = state.providers.find((p) => p.id === val);
+    if (manualWrap) manualWrap.style.display = "none";
+    if (modelWrap && modelSel && target) {
+      modelWrap.style.display = "block";
+      const curModel = document.getElementById("input-char-model-name")?.value?.trim() || target.default_model || "";
+      const models = Array.isArray(target.models) ? target.models : [];
+      let mHtml = "";
+      const hasCur = models.some((m) => m.id === curModel);
+      if (curModel && !hasCur) {
+        mHtml += `<option value="${escapeHtml(curModel)}">${escapeHtml(curModel)}</option>`;
+      }
+      models.forEach((m) => {
+        mHtml += `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name || m.id)}</option>`;
+      });
+      if (!mHtml) {
+        mHtml = `<option value="${escapeHtml(target.default_model || "")}">${escapeHtml(target.default_model || "默认模型")}</option>`;
+      }
+      modelSel.innerHTML = mHtml;
+      if (curModel) modelSel.value = curModel;
+      const modelInput = document.getElementById("input-char-model-name");
+      if (modelInput && modelSel.value) modelInput.value = modelSel.value;
+    }
+    return;
+  }
+
+  // 手动单独填写模式
+  if (manualWrap) manualWrap.style.display = "block";
+  if (modelWrap) modelWrap.style.display = "none";
+}
+
+function ensureProviderDraft(p) {
+  if (!state.providerDrafts[p.id]) {
+    state.providerDrafts[p.id] = {
+      name: p.name,
+      base_url: p.base_url,
+      protocol: p.protocol || "openai_chat",
+      api_key: "",
+      default_model: p.default_model || "",
+      models: (p.models || []).map((m) => ({ id: m.id, name: m.name || m.id })),
+      showCustomSettings: true,
+      testResult: null,
+    };
+  }
+  return state.providerDrafts[p.id];
+}
+
+function renderProviderList() {
+  const listEl = document.getElementById("provider-list");
+  if (!listEl) return;
+
+  if (!state.providers.length) {
+    listEl.innerHTML = `<div class="provider-card" style="color:var(--text-secondary);">暂无已配置的服务商，请在下方添加。</div>`;
+    return;
+  }
+
+  listEl.innerHTML = state.providers
+    .map((p) => {
+      const isEditing = state.editingProviderId === p.id;
+      const dotCls = p.has_key ? "dot-ok" : "dot-empty";
+      const dotTitle = p.has_key ? `已配置密钥 (${p.api_key_masked})` : "未配置 API 密钥";
+      const customBadge = p.is_builtin ? "" : `<span class="provider-tag-custom">自定义</span>`;
+      const activeBadge = p.is_active ? `<span class="provider-tag-active">● 当前启用</span>` : "";
+      const useBtn = p.is_active
+        ? ""
+        : `<button type="button" class="provider-btn-use" onclick="window.activateProvider('${escapeHtml(p.id)}')">⚡ 设为当前</button>`;
+      const delBtn = p.is_builtin
+        ? ""
+        : `<button type="button" class="provider-btn-del" onclick="window.deleteProvider('${escapeHtml(p.id)}')">删除</button>`;
+
+      let editorHtml = "";
+      if (isEditing) {
+        const draft = ensureProviderDraft(p);
+        const keyPlaceholder = p.has_key
+          ? `已配置 (${p.api_key_masked}) —— 输入新值可替换`
+          : "请输入 API 密钥 (sk-...)";
+        const modelsRows = (draft.models || [])
+          .map((m, idx) => {
+            const isDef = m.id === draft.default_model;
+            return `
+              <div class="provider-model-row">
+                <input type="text" class="studio-input" value="${escapeHtml(m.id)}" placeholder="模型 ID"
+                  onchange="window.updateDraftModel('${escapeHtml(p.id)}', ${idx}, 'id', this.value)">
+                <input type="text" class="studio-input" value="${escapeHtml(m.name || m.id)}" placeholder="显示名称"
+                  onchange="window.updateDraftModel('${escapeHtml(p.id)}', ${idx}, 'name', this.value)">
+                <button type="button" class="provider-model-default-btn ${isDef ? "is-default" : ""}"
+                  onclick="window.setDraftDefaultModel('${escapeHtml(p.id)}', ${idx})" title="设为该服务商默认模型">
+                  ${isDef ? "★ 默认" : "☆ 设默认"}
+                </button>
+                <button type="button" class="provider-btn-del" onclick="window.removeDraftModel('${escapeHtml(p.id)}', ${idx})" title="删除模型">🗑️</button>
+              </div>
+            `;
+          })
+          .join("");
+
+        let testBannerHtml = "";
+        if (draft.testResult) {
+          const ok = draft.testResult.status === "ok";
+          testBannerHtml = `
+            <div class="provider-test-banner ${ok ? "ok" : "err"}">
+              ${
+                ok
+                  ? `✅ 连通成功！延迟 <strong>${draft.testResult.latency_ms} ms</strong> · 模型 <code>${escapeHtml(draft.testResult.model)}</code> · 回复：${escapeHtml(draft.testResult.reply)}`
+                  : `❌ 连通失败 (${draft.testResult.latency_ms} ms)：${escapeHtml(draft.testResult.detail)}`
+              }
+            </div>
+          `;
+        }
+
+        editorHtml = `
+          <div class="provider-editor">
+            <div class="provider-editor-title">
+              <strong>${escapeHtml(p.name)}</strong>
+              <span>${escapeHtml(p.id)}</span>
+            </div>
+
+            <div class="provider-form-group">
+              <label>API 密钥</label>
+              <input type="password" class="studio-input" id="edit-provider-key-${escapeHtml(p.id)}"
+                value="${escapeHtml(draft.api_key)}" placeholder="${escapeHtml(keyPlaceholder)}" autocomplete="off"
+                oninput="window.updateProviderDraftField('${escapeHtml(p.id)}', 'api_key', this.value)">
+            </div>
+
+            <button type="button" class="provider-collapse-toggle" onclick="window.toggleProviderCustomSection('${escapeHtml(p.id)}')">
+              <span>${draft.showCustomSettings ? "⌄" : "›"}</span> 自定义设置
+            </button>
+
+            <div style="display:${draft.showCustomSettings ? "block" : "none"}; margin-top:8px;">
+              <div class="provider-form-group">
+                <label>显示名称</label>
+                <input type="text" class="studio-input" value="${escapeHtml(draft.name)}"
+                  oninput="window.updateProviderDraftField('${escapeHtml(p.id)}', 'name', this.value)">
+              </div>
+              <div class="provider-form-group">
+                <label>API 地址</label>
+                <input type="text" class="studio-input" value="${escapeHtml(draft.base_url)}" placeholder="https://api.example.com/v1"
+                  oninput="window.updateProviderDraftField('${escapeHtml(p.id)}', 'base_url', this.value)">
+              </div>
+              <div class="provider-form-group">
+                <label>API 协议</label>
+                <select class="studio-select" style="width:100%;"
+                  onchange="window.updateProviderDraftField('${escapeHtml(p.id)}', 'protocol', this.value)">
+                  <option value="openai_chat" ${draft.protocol === "openai_chat" ? "selected" : ""}>OpenAI Chat Completions (/v1/chat/completions)</option>
+                  <option value="openai_responses" ${draft.protocol === "openai_responses" ? "selected" : ""}>OpenAI Responses (/v1/responses)</option>
+                  <option value="anthropic" ${draft.protocol === "anthropic" ? "selected" : ""}>Anthropic Messages (/v1/messages)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="provider-divider"></div>
+
+            <div class="provider-models-header">
+              <div>
+                <div style="font-size:13.5px; font-weight:600; color:var(--text-primary);">模型目录</div>
+                <div style="font-size:12px; color:var(--text-secondary);">已配置 ${(draft.models || []).length} 个模型，点击「设默认」切换首选模型</div>
+              </div>
+              <div class="provider-models-links">
+                ${
+                  p.is_builtin
+                    ? `<button type="button" class="provider-link-btn" onclick="window.resetProviderModels('${escapeHtml(p.id)}')">恢复默认模型</button>`
+                    : ""
+                }
+                <button type="button" class="provider-link-btn" onclick="window.fetchModelsForProvider('${escapeHtml(p.id)}')">获取可用模型</button>
+                <button type="button" class="provider-link-btn" style="color:var(--accent-cyan);" onclick="window.addDraftModel('${escapeHtml(p.id)}')">+ 添加模型</button>
+              </div>
+            </div>
+
+            <div>${modelsRows || `<div style="font-size:12.5px; color:var(--text-secondary); padding:8px 0;">暂无模型，可点击右上角「获取可用模型」或「+ 添加模型」。</div>`}</div>
+
+            ${testBannerHtml}
+
+            <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary" onclick="window.testProviderCard('${escapeHtml(p.id)}')">⚡ 测试连通性</button>
+              <button type="button" class="btn btn-primary" onclick="window.saveProviderCard('${escapeHtml(p.id)}', false)">💾 保存配置</button>
+              <button type="button" class="btn btn-success" onclick="window.saveProviderCard('${escapeHtml(p.id)}', true)">🚀 保存并立即热切换</button>
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="provider-card ${p.is_active ? "is-active" : ""}">
+          <div class="provider-card-header">
+            <div class="provider-card-title-wrap">
+              <span class="provider-card-name">${escapeHtml(p.name)}</span>
+              ${customBadge}
+              <span class="provider-status-dot ${dotCls}" title="${escapeHtml(dotTitle)}"></span>
+              ${activeBadge}
+              <span class="provider-card-meta">${escapeHtml(p.base_url)} · ${escapeHtml(p.default_model || "未设模型")}</span>
+            </div>
+            <div class="provider-card-actions">
+              ${useBtn}
+              <button type="button" class="provider-btn-edit" onclick="window.toggleProviderEditor('${escapeHtml(p.id)}')">${isEditing ? "收起" : "编辑"}</button>
+              ${delBtn}
+            </div>
+          </div>
+          ${editorHtml}
+        </div>
+      `;
+    })
+    .join("");
+}
+
+window.toggleProviderEditor = (pid) => {
+  if (state.editingProviderId === pid) {
+    state.editingProviderId = null;
+  } else {
+    delete state.providerDrafts[pid];
+    state.editingProviderId = pid;
+  }
+  renderProviderList();
+};
+
+window.updateProviderDraftField = (pid, field, value) => {
+  const p = state.providers.find((x) => x.id === pid);
+  if (!p) return;
+  const draft = ensureProviderDraft(p);
+  draft[field] = value;
+};
+
+window.toggleProviderCustomSection = (pid) => {
+  const p = state.providers.find((x) => x.id === pid);
+  if (!p) return;
+  const draft = ensureProviderDraft(p);
+  draft.showCustomSettings = !draft.showCustomSettings;
+  renderProviderList();
+};
+
+window.updateDraftModel = (pid, idx, key, value) => {
+  const p = state.providers.find((x) => x.id === pid);
+  if (!p) return;
+  const draft = ensureProviderDraft(p);
+  if (draft.models[idx]) {
+    const oldId = draft.models[idx].id;
+    draft.models[idx][key] = value.trim();
+    if (key === "id" && draft.default_model === oldId) {
+      draft.default_model = value.trim();
+    }
+  }
+};
+
+window.setDraftDefaultModel = (pid, idx) => {
+  const p = state.providers.find((x) => x.id === pid);
+  if (!p) return;
+  const draft = ensureProviderDraft(p);
+  if (draft.models[idx]?.id) {
+    draft.default_model = draft.models[idx].id;
+    renderProviderList();
+  }
+};
+
+window.addDraftModel = (pid) => {
+  const p = state.providers.find((x) => x.id === pid);
+  if (!p) return;
+  const draft = ensureProviderDraft(p);
+  draft.models.push({ id: "", name: "" });
+  renderProviderList();
+};
+
+window.removeDraftModel = (pid, idx) => {
+  const p = state.providers.find((x) => x.id === pid);
+  if (!p) return;
+  const draft = ensureProviderDraft(p);
+  const removed = draft.models.splice(idx, 1)[0];
+  if (removed && removed.id === draft.default_model) {
+    draft.default_model = draft.models[0]?.id || "";
+  }
+  renderProviderList();
+};
+
+window.saveProviderCard = async (pid, activateAfter = false) => {
+  const p = state.providers.find((x) => x.id === pid);
+  if (!p) return;
+  const draft = ensureProviderDraft(p);
+  const cleanModels = (draft.models || []).filter((m) => m.id && m.id.trim());
+  const payload = {
+    id: pid,
+    name: (draft.name || "").trim() || p.name,
+    base_url: (draft.base_url || "").trim(),
+    protocol: draft.protocol || "openai_chat",
+    models: cleanModels,
+    default_model: draft.default_model || cleanModels[0]?.id || "",
+  };
+  if (draft.api_key && draft.api_key.trim()) {
+    payload.api_key = draft.api_key.trim();
+  }
+
+  try {
+    const res = await api.post("api/studio/providers/save", payload);
+    if (res?.detail) {
+      showToast(`保存失败: ${res.detail}`, "error");
+      return;
+    }
+    if (activateAfter) {
+      const actRes = await api.post("api/studio/providers/activate", {
+        id: pid,
+        default_model: payload.default_model,
+      });
+      showToast(actRes?.message || "已保存并热切换成功！");
+    } else {
+      showToast(res?.message || "服务商配置已保存！");
+    }
+    delete state.providerDrafts[pid];
+    await loadProviders();
+  } catch (err) {
+    showToast(`保存失败: ${err.message || err}`, "error");
+  }
+};
+
+window.activateProvider = async (pid) => {
+  try {
+    const res = await api.post("api/studio/providers/activate", { id: pid });
+    if (res?.detail) {
+      showToast(`切换失败: ${res.detail}`, "error");
+      return;
+    }
+    showToast(res?.message || "已热切换服务商！");
+    await loadProviders();
+  } catch (err) {
+    showToast(`切换失败: ${err.message || err}`, "error");
+  }
+};
+
+window.deleteProvider = async (pid) => {
+  const p = state.providers.find((x) => x.id === pid);
+  if (!confirm(`确定删除自定义服务商【${p?.name || pid}】吗？`)) return;
+  try {
+    const res = await api.post("api/studio/providers/delete", { id: pid });
+    if (res?.detail) {
+      showToast(`删除失败: ${res.detail}`, "error");
+      return;
+    }
+    if (state.editingProviderId === pid) state.editingProviderId = null;
+    delete state.providerDrafts[pid];
+    showToast(res?.message || "已删除服务商");
+    await loadProviders();
+  } catch (err) {
+    showToast(`删除失败: ${err.message || err}`, "error");
+  }
+};
+
+window.resetProviderModels = async (pid) => {
+  try {
+    const res = await api.post("api/studio/providers/reset_models", { id: pid });
+    if (res?.detail) {
+      showToast(res.detail, "error");
+      return;
+    }
+    delete state.providerDrafts[pid];
+    showToast("已恢复默认模型目录");
+    await loadProviders();
+  } catch (err) {
+    showToast(`恢复失败: ${err.message || err}`, "error");
+  }
+};
+
+window.fetchModelsForProvider = async (pid) => {
+  const p = state.providers.find((x) => x.id === pid);
+  if (!p) return;
+  const draft = ensureProviderDraft(p);
+  showToast("正在拉取服务商可用模型列表...");
+  try {
+    const res = await api.post("api/studio/providers/fetch_models", {
+      id: pid,
+      base_url: draft.base_url,
+      api_key: draft.api_key,
+      protocol: draft.protocol,
+    });
+    if (res?.detail) {
+      showToast(`拉取失败: ${res.detail}`, "error");
+      return;
+    }
+    const fetched = Array.isArray(res.models) ? res.models : [];
+    if (!fetched.length) {
+      showToast("接口连通但未返回可用模型", "warning");
+      return;
+    }
+    draft.models = fetched.slice(0, 50);
+    if (!draft.default_model || !draft.models.some((m) => m.id === draft.default_model)) {
+      draft.default_model = draft.models[0].id;
+    }
+    renderProviderList();
+    showToast(`成功拉取 ${fetched.length} 个可用模型（已展示前 ${draft.models.length} 个），请点击保存！`);
+  } catch (err) {
+    showToast(`拉取失败: ${err.message || err}`, "error");
+  }
+};
+
+window.testProviderCard = async (pid) => {
+  const p = state.providers.find((x) => x.id === pid);
+  if (!p) return;
+  const draft = ensureProviderDraft(p);
+  const testModel = draft.default_model || draft.models[0]?.id || "";
+  if (!testModel) {
+    showToast("请先至少填写一个模型 ID", "warning");
+    return;
+  }
+  showToast(`正在测试 ${draft.name} (${testModel}) 连通性...`);
+  try {
+    const res = await api.post("api/studio/providers/test", {
+      id: pid,
+      base_url: draft.base_url,
+      api_key: draft.api_key,
+      protocol: draft.protocol,
+      model: testModel,
+    });
+    draft.testResult = res;
+    renderProviderList();
+  } catch (err) {
+    draft.testResult = { status: "error", latency_ms: 0, detail: String(err) };
+    renderProviderList();
+  }
+};
+
+function setupProviderEvents() {
+  const btnRefresh = document.getElementById("btn-refresh-providers");
+  if (btnRefresh) btnRefresh.onclick = () => loadProviders();
+
+  // 底部双 Tab 切换（第三方模型提供商 / 自定义模型 API）
+  const btnPreset = document.getElementById("btn-add-tab-preset");
+  const btnCustom = document.getElementById("btn-add-tab-custom");
+  const panePreset = document.getElementById("add-provider-preset-pane");
+  const paneCustom = document.getElementById("add-provider-custom-pane");
+
+  const switchAddMode = (mode) => {
+    if (btnPreset) btnPreset.classList.toggle("active", mode === "preset");
+    if (btnCustom) btnCustom.classList.toggle("active", mode === "custom");
+    if (panePreset) panePreset.style.display = mode === "preset" ? "block" : "none";
+    if (paneCustom) paneCustom.style.display = mode === "custom" ? "block" : "none";
+  };
+  if (btnPreset) btnPreset.onclick = () => switchAddMode("preset");
+  if (btnCustom) btnCustom.onclick = () => switchAddMode("custom");
+
+  // 渲染第三方预设快捷网格
+  const presetGrid = document.getElementById("provider-preset-grid");
+  if (presetGrid) {
+    presetGrid.innerHTML = THIRD_PARTY_PROVIDER_PRESETS.map(
+      (item, idx) => `
+        <button type="button" class="provider-preset-item" data-preset-idx="${idx}">
+          <strong>${escapeHtml(item.name)}</strong>
+          <span>${escapeHtml(item.base_url)}</span>
+        </button>
+      `
+    ).join("");
+    presetGrid.querySelectorAll(".provider-preset-item").forEach((btn) => {
+      btn.onclick = () => {
+        const preset = THIRD_PARTY_PROVIDER_PRESETS[Number(btn.dataset.presetIdx)];
+        if (!preset) return;
+        document.getElementById("new-provider-id").value = preset.id;
+        document.getElementById("new-provider-name").value = preset.name;
+        document.getElementById("new-provider-url").value = preset.base_url;
+        document.getElementById("new-provider-protocol").value = preset.protocol;
+        document.getElementById("new-provider-model").value = preset.model;
+        switchAddMode("custom");
+        document.getElementById("new-provider-key")?.focus();
+        showToast(`已填入【${preset.name}】模板，请输入 API 密钥后点击保存`);
+      };
+    });
+  }
+
+  // 新建表单：拉取可用模型
+  const btnFetchNew = document.getElementById("btn-fetch-new-provider-models");
+  if (btnFetchNew) {
+    btnFetchNew.onclick = async () => {
+      const base_url = document.getElementById("new-provider-url")?.value?.trim() || "";
+      const api_key = document.getElementById("new-provider-key")?.value?.trim() || "";
+      const protocol = document.getElementById("new-provider-protocol")?.value || "openai_chat";
+      if (!base_url) {
+        showToast("请先填写 API 地址", "warning");
+        return;
+      }
+      showToast("正在拉取可用模型...");
+      try {
+        const res = await api.post("api/studio/providers/fetch_models", { base_url, api_key, protocol });
+        if (res?.detail) {
+          showToast(`拉取失败: ${res.detail}`, "error");
+          return;
+        }
+        if (res.models && res.models.length > 0) {
+          document.getElementById("new-provider-model").value = res.models[0].id;
+          showToast(`检测到 ${res.models.length} 个模型，已自动填入首个模型: ${res.models[0].id}`);
+        } else {
+          showToast("未返回模型列表，请手动填写模型 ID", "warning");
+        }
+      } catch (err) {
+        showToast(`拉取失败: ${err.message || err}`, "error");
+      }
+    };
+  }
+
+  // 新建表单：保存添加服务商
+  const btnAddSubmit = document.getElementById("btn-add-provider-submit");
+  if (btnAddSubmit) {
+    btnAddSubmit.onclick = async () => {
+      const id = document.getElementById("new-provider-id")?.value?.trim().toLowerCase() || "";
+      const name = document.getElementById("new-provider-name")?.value?.trim() || "";
+      const base_url = document.getElementById("new-provider-url")?.value?.trim() || "";
+      const protocol = document.getElementById("new-provider-protocol")?.value || "openai_chat";
+      const api_key = document.getElementById("new-provider-key")?.value?.trim() || "";
+      const initModel = document.getElementById("new-provider-model")?.value?.trim() || "";
+
+      if (!id || !/^[a-z][a-z0-9_-]{1,47}$/.test(id)) {
+        showToast("Provider ID 须以小写字母开头，仅含小写字母/数字/下划线/连字符", "warning");
+        return;
+      }
+      if (!name || !base_url) {
+        showToast("请填写显示名称和 API 地址", "warning");
+        return;
+      }
+
+      const models = initModel ? [{ id: initModel, name: initModel }] : [];
+      try {
+        const res = await api.post("api/studio/providers/save", {
+          id,
+          name,
+          base_url,
+          protocol,
+          api_key,
+          models,
+          default_model: initModel,
+        });
+        if (res?.detail) {
+          showToast(`添加失败: ${res.detail}`, "error");
+          return;
+        }
+        showToast(res?.message || `已添加服务商【${name}】`);
+        ["new-provider-id", "new-provider-name", "new-provider-url", "new-provider-key", "new-provider-model"].forEach(
+          (elId) => {
+            const el = document.getElementById(elId);
+            if (el) el.value = "";
+          }
+        );
+        state.editingProviderId = id;
+        await loadProviders();
+      } catch (err) {
+        showToast(`添加失败: ${err.message || err}`, "error");
+      }
+    };
+  }
+
+  // 角色编辑页联动：服务商下拉与模型下拉
+  const charProviderSel = document.getElementById("select-char-provider-id");
+  if (charProviderSel) {
+    charProviderSel.onchange = () => syncCharProviderSelectionUI();
+  }
+  const charModelSel = document.getElementById("select-char-provider-model");
+  if (charModelSel) {
+    charModelSel.onchange = () => {
+      const modelInput = document.getElementById("input-char-model-name");
+      if (modelInput) modelInput.value = charModelSel.value;
+    };
+  }
+  const btnGotoProviders = document.getElementById("btn-goto-providers");
+  if (btnGotoProviders) {
+    btnGotoProviders.onclick = () => {
+      const navBtn = document.querySelector('.nav-tab[data-tab="tab-providers"]');
+      if (navBtn) navBtn.click();
+    };
+  }
+}

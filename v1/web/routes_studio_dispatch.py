@@ -423,12 +423,19 @@ async def test_model_connection(payload: Dict[str, Any] = Body(...)):
                 image_b64=None,
             )
         else:
-            api_url = payload.get("api_url") or "https://api.deepseek.com"
-            api_key = payload.get("api_key") or config.get("llm", "api_key") or ""
-            reply = await llm_client._call_openai_compatible(
+            fake_char = {
+                "llm_provider_id": payload.get("provider_id") or "",
+                "llm_api_url": payload.get("api_url") or "",
+                "llm_api_key": payload.get("api_key") or "",
+                "llm_model": model,
+            }
+            api_url, api_key, resolved_model, protocol = await llm_client._resolve_cloud_endpoint(fake_char)
+            model = resolved_model or model
+            reply = await llm_client.call_cloud(
                 api_url=api_url,
                 api_key=api_key,
                 model=model,
+                protocol=protocol,
                 system_prompt="你是一个极简助手，测试回复一句话即可。",
                 contexts=None,
                 prompt="你好！请用一句话证明你已成功连通并回答：1+1等于几？",
