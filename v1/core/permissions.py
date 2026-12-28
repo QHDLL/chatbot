@@ -33,7 +33,7 @@ class PermissionManager:
         user_str = str(user_id).strip()
         group_str = str(group_id).strip() if group_id else ""
 
-        # 群黑名单最高优先级：群一旦被拉黑，任何人在该群（包括主人）均静默不回复
+        # 1. 群聊作用域校验（最高优先级：无论发言者是否为主人，未放行的群一律静默，防止在未授权群误发消息）
         if group_str:
             if (
                 await studio_db.is_blacklisted(group_str)
@@ -41,26 +41,30 @@ class PermissionManager:
             ):
                 return False, "group_blacklisted"
 
+            is_group_strict = await studio_db.get_group_whitelist_mode()
+            if is_group_strict:
+                in_studio_group = (
+                    await studio_db.is_group_whitelisted(group_str)
+                    or await studio_db.is_group_whitelisted(f"group_{group_str}")
+                )
+                in_legacy_group = await permissions_repo.is_whitelisted("group", group_id)
+                if not (in_studio_group or in_legacy_group):
+                    return False, "group_not_in_whitelist"
+
+        # 2. 主人特权放行（私聊始终放行；群聊在满足上述群黑名单与群白名单校验后放行）
         if self.is_master(user_id):
             return True, "master"
 
-        # 用户黑名单校验（新旧表双查）
+        # 3. 用户黑名单校验（新旧表双查）
         if await studio_db.is_blacklisted(user_str):
             return False, "blacklisted"
         if await permissions_repo.is_blacklisted(user_id, group_id or 0):
             return False, "blacklisted"
 
-        # 白名单校验（实时查库，无需重启）
+        # 4. 群聊已通过上方校验，直接放行；私聊校验用户白名单
         if group_id:
-            # 群聊：若开启了群聊严格白名单模式，则检查群是否在白名单中
             is_group_strict = await studio_db.get_group_whitelist_mode()
-            if not is_group_strict:
-                return True, "group_open_mode"
-            in_studio_group = await studio_db.is_group_whitelisted(group_str)
-            in_legacy_group = await permissions_repo.is_whitelisted("group", group_id)
-            if not (in_studio_group or in_legacy_group):
-                return False, "group_not_in_whitelist"
-            return True, "group_whitelisted"
+            return True, "group_whitelisted" if is_group_strict else "group_open_mode"
         else:
             # 私聊：检查用户是否在 studio_db.access_control 白名单或旧 whitelist 表中
             user_access = await studio_db.get_user_access(user_str)
