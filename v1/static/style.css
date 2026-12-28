@@ -2222,6 +2222,55 @@ body.studio-body {
   margin-top: 6px;
 }
 
+.bili-tag-editor {
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  margin-top: 6px;
+}
+
+.bili-custom-tags-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 28px;
+  margin-bottom: 10px;
+  align-items: center;
+}
+
+.bili-custom-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+}
+
+.bili-custom-tag-pill button {
+  background: none;
+  border: none;
+  color: #bae6fd;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+}
+
+.bili-custom-tag-pill button:hover {
+  color: #fb7185;
+}
+
+.bili-tag-input-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
 .bili-nums-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));

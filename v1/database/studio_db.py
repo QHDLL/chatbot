@@ -228,6 +228,8 @@ CREATE TABLE IF NOT EXISTS bilibili_configs (
     quota_persona_mode TEXT DEFAULT 'phone_taken',
     quota_persona_custom TEXT DEFAULT '',
     notify_qq_on_quota_exhausted INTEGER DEFAULT 1,
+    max_video_age_days INTEGER DEFAULT 7,
+    strict_tag_filter INTEGER DEFAULT 1,
     respect_sleep INTEGER DEFAULT 1,
     inject_to_prompt INTEGER DEFAULT 1,
     qq_sync_share_enabled INTEGER DEFAULT 0,
@@ -444,6 +446,15 @@ class StudioDatabase:
                 await db.execute("ALTER TABLE characters ADD COLUMN time_gap_threshold_minutes INTEGER DEFAULT 30")
             if "llm_provider_id" not in columns:
                 await db.execute("ALTER TABLE characters ADD COLUMN llm_provider_id TEXT DEFAULT ''")
+
+            # 自动迁移 bilibili_configs 新字段（发布天数限制 & 严格标签预过滤）
+            bcur = await db.execute("PRAGMA table_info(bilibili_configs)")
+            bcols = [row[1] for row in await bcur.fetchall()]
+            if bcols:
+                if "max_video_age_days" not in bcols:
+                    await db.execute("ALTER TABLE bilibili_configs ADD COLUMN max_video_age_days INTEGER DEFAULT 7")
+                if "strict_tag_filter" not in bcols:
+                    await db.execute("ALTER TABLE bilibili_configs ADD COLUMN strict_tag_filter INTEGER DEFAULT 1")
 
             # 初始化基础全局设置
             await db.execute("INSERT OR IGNORE INTO global_settings (key, value) VALUES ('group_whitelist_mode', '1')")
@@ -2017,6 +2028,8 @@ class StudioDatabase:
             "quota_persona_mode": "phone_taken",
             "quota_persona_custom": "",
             "notify_qq_on_quota_exhausted": 1,
+            "max_video_age_days": 7,
+            "strict_tag_filter": 1,
             "respect_sleep": 1,
             "inject_to_prompt": 1,
             "qq_sync_share_enabled": 0,
@@ -2096,7 +2109,8 @@ class StudioDatabase:
             "at_master_on_comment", "reply_others_enabled", "reply_master_at_enabled",
             "daily_comment_limit", "daily_reply_limit", "max_thread_turns_per_user",
             "comment_cooldown_minutes", "daily_token_limit",
-            "notify_qq_on_quota_exhausted", "respect_sleep", "inject_to_prompt",
+            "notify_qq_on_quota_exhausted", "max_video_age_days", "strict_tag_filter",
+            "respect_sleep", "inject_to_prompt",
             "qq_sync_share_enabled",
         }
         str_fields = {
@@ -2143,8 +2157,10 @@ class StudioDatabase:
         merged["daily_comment_limit"] = max(0, min(30, int(merged.get("daily_comment_limit", 5))))
         merged["daily_reply_limit"] = max(0, min(50, int(merged.get("daily_reply_limit", 15))))
         merged["max_thread_turns_per_user"] = max(1, min(5, int(merged.get("max_thread_turns_per_user", 2))))
-        merged["comment_cooldown_minutes"] = max(5, min(720, int(merged.get("comment_cooldown_minutes", 45))))
+        merged["comment_cooldown_minutes"] = max(1, min(720, int(merged.get("comment_cooldown_minutes", 45))))
         merged["daily_token_limit"] = max(0, int(merged.get("daily_token_limit", 30000)))
+        merged["max_video_age_days"] = max(0, min(365, int(merged.get("max_video_age_days", 7))))
+        merged["strict_tag_filter"] = 1 if int(merged.get("strict_tag_filter", 1)) else 0
         if not merged.get("sources"):
             merged["sources"] = ["popular"]
 
@@ -2161,6 +2177,7 @@ class StudioDatabase:
                     daily_comment_limit, daily_reply_limit, max_thread_turns_per_user,
                     comment_cooldown_minutes, daily_token_limit,
                     quota_persona_mode, quota_persona_custom, notify_qq_on_quota_exhausted,
+                    max_video_age_days, strict_tag_filter,
                     respect_sleep, inject_to_prompt, qq_sync_share_enabled, updated_at
                 ) VALUES (
                     ?, ?, ?, ?, ?,
@@ -2172,6 +2189,7 @@ class StudioDatabase:
                     ?, ?, ?,
                     ?, ?,
                     ?, ?, ?,
+                    ?, ?,
                     ?, ?, ?, ?
                 )
                 ON CONFLICT(character_id) DO UPDATE SET
@@ -2203,6 +2221,8 @@ class StudioDatabase:
                     quota_persona_mode = excluded.quota_persona_mode,
                     quota_persona_custom = excluded.quota_persona_custom,
                     notify_qq_on_quota_exhausted = excluded.notify_qq_on_quota_exhausted,
+                    max_video_age_days = excluded.max_video_age_days,
+                    strict_tag_filter = excluded.strict_tag_filter,
                     respect_sleep = excluded.respect_sleep,
                     inject_to_prompt = excluded.inject_to_prompt,
                     qq_sync_share_enabled = excluded.qq_sync_share_enabled,
@@ -2237,6 +2257,8 @@ class StudioDatabase:
                     merged["quota_persona_mode"],
                     merged["quota_persona_custom"],
                     merged["notify_qq_on_quota_exhausted"],
+                    merged["max_video_age_days"],
+                    merged["strict_tag_filter"],
                     merged["respect_sleep"],
                     merged["inject_to_prompt"],
                     merged["qq_sync_share_enabled"],
@@ -2517,7 +2539,7 @@ class StudioDatabase:
             async with db.execute(
                 """SELECT COUNT(*) FROM bilibili_logs
                 WHERE character_id = ?
-                  AND comment_status IN ('posted', 'dry_run')
+                  AND comment_status = 'posted'
                   AND created_at LIKE ?""",
                 (cid, f"{today_prefix}%"),
             ) as cur:
@@ -2529,7 +2551,7 @@ class StudioDatabase:
         async with aiosqlite.connect(self.db_path) as db:
             async with db.execute(
                 """SELECT created_at FROM bilibili_logs
-                WHERE character_id = ? AND comment_status IN ('posted', 'dry_run')
+                WHERE character_id = ? AND comment_status = 'posted'
                 ORDER BY id DESC LIMIT 1""",
                 (cid,),
             ) as cur:

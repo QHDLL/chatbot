@@ -8,6 +8,7 @@
 """
 
 import hashlib
+import json
 import logging
 import re
 import time
@@ -307,6 +308,12 @@ class BilibiliClient:
             return None
         owner = item.get("owner") or {}
         stat = item.get("stat") or {}
+        raw_tag = item.get("tag")
+        tags_list: List[str] = []
+        if isinstance(raw_tag, str) and raw_tag.strip():
+            tags_list = [t.strip() for t in raw_tag.split(",") if t.strip()]
+        elif isinstance(raw_tag, list):
+            tags_list = [str(t).strip() for t in raw_tag if str(t).strip()]
         return {
             "bvid": bvid,
             "aid": int(item.get("aid") or 0),
@@ -315,6 +322,8 @@ class BilibiliClient:
             "author_uid": str(owner.get("mid") or item.get("mid") or ""),
             "tname": str(item.get("tname") or item.get("typename") or ""),
             "desc": str(item.get("desc") or item.get("description") or "").strip()[:300],
+            "pubdate": int(item.get("pubdate") or item.get("created") or 0),
+            "tags": tags_list,
             "view": int(stat.get("view") or item.get("play") or 0),
             "like": int(stat.get("like") or 0),
             "url": f"https://www.bilibili.com/video/{bvid}",
@@ -339,12 +348,19 @@ class BilibiliClient:
     async def fetch_ranking(
         self, tid: int = 0, limit: int = 15, cookies: Optional[Dict[str, str]] = None
     ) -> List[Dict[str, Any]]:
-        res = await self._get_json(
-            "https://api.bilibili.com/x/web-interface/ranking/v2",
-            params={"rid": int(tid), "type": "all"},
-            cookies=cookies,
-        )
-        items = (res.get("data") or {}).get("list") or []
+        try:
+            res = await self._get_json(
+                "https://api.bilibili.com/x/web-interface/ranking/v2",
+                params={"rid": int(tid), "type": "all"},
+                cookies=cookies,
+            )
+            items = (res.get("data") or {}).get("list") or []
+        except BilibiliError as exc:
+            # 部分子分区（如美食 211、动物圈 217）在 ranking/v2 会返回 -404，自动降级拉取该分区最新投稿或全站排行
+            if exc.code == -404 and int(tid) != 0:
+                logger.info(f"分区 rid={tid} 不支持 ranking/v2 (-404)，自动降级为该分区最新投稿")
+                return await self.fetch_latest_videos(tid=int(tid), limit=limit, cookies=cookies)
+            raise
         out: List[Dict[str, Any]] = []
         for it in items[:limit]:
             norm = self._normalize_video_item(it)
@@ -352,14 +368,66 @@ class BilibiliClient:
                 out.append(norm)
         return out
 
+    async def fetch_latest_videos(
+        self, tid: int = 160, limit: int = 15, cookies: Optional[Dict[str, str]] = None
+    ) -> List[Dict[str, Any]]:
+        """拉取分区最新发布视频（优先 /x/web-interface/newlist，失败自动降级 dynamic/region -> popular 按发布时间排序）"""
+        rid = int(tid) if int(tid or 0) > 0 else 160
+        items: List[Dict[str, Any]] = []
+
+        # 1. 优先使用分区最新投稿接口 /x/web-interface/newlist
+        try:
+            res = await self._get_json(
+                "https://api.bilibili.com/x/web-interface/newlist",
+                params={"rid": rid, "ps": max(5, min(30, limit)), "pn": 1},
+                cookies=cookies,
+            )
+            items = (res.get("data") or {}).get("archives") or []
+        except BilibiliError as exc:
+            if exc.code in (-101, -111, 412, -352, -412):
+                raise
+            logger.info(f"newlist (rid={rid}) 返回 {exc.code}，尝试降级拉取...")
+
+        # 2. 备用接口：/x/web-interface/dynamic/region
+        if not items:
+            try:
+                res = await self._get_json(
+                    "https://api.bilibili.com/x/web-interface/dynamic/region",
+                    params={"rid": rid, "ps": max(5, min(30, limit)), "pn": 1},
+                    cookies=cookies,
+                )
+                items = (res.get("data") or {}).get("archives") or []
+            except BilibiliError as exc:
+                if exc.code in (-101, -111, 412, -352, -412):
+                    raise
+                logger.info(f"dynamic/region (rid={rid}) 返回 {exc.code}，降级使用热门流按最新发布排序")
+
+        # 3. 最终兜底：拉取综合热门并按 pubdate 倒序取最新视频
+        if not items:
+            pop = await self.fetch_popular(limit=max(20, limit), cookies=cookies)
+            pop.sort(key=lambda x: int(x.get("pubdate") or 0), reverse=True)
+            return pop[:limit]
+
+        out: List[Dict[str, Any]] = []
+        for it in items[:limit]:
+            norm = self._normalize_video_item(it)
+            if norm:
+                out.append(norm)
+        out.sort(key=lambda x: int(x.get("pubdate") or 0), reverse=True)
+        return out
+
     async def search_videos(
-        self, keyword: str, limit: int = 8, cookies: Optional[Dict[str, str]] = None
+        self,
+        keyword: str,
+        limit: int = 8,
+        cookies: Optional[Dict[str, str]] = None,
+        order: str = "totalrank",
     ) -> List[Dict[str, Any]]:
         kw = str(keyword or "").strip()
         if not kw:
             return []
         params = await self._sign_wbi(
-            {"search_type": "video", "keyword": kw, "order": "totalrank", "page": 1},
+            {"search_type": "video", "keyword": kw, "order": order or "totalrank", "page": 1},
             cookies=cookies,
         )
         res = await self._get_json(
@@ -374,6 +442,33 @@ class BilibiliClient:
             if norm:
                 out.append(norm)
         return out
+
+    async def fetch_video_tags(
+        self, bvid: str = "", aid: int = 0, cookies: Optional[Dict[str, str]] = None
+    ) -> List[str]:
+        """零 Token 轻量拉取视频官方标签列表，用于刷视频前预过滤"""
+        params: Dict[str, Any] = {}
+        if bvid:
+            params["bvid"] = bvid.strip()
+        elif aid:
+            params["aid"] = int(aid)
+        else:
+            return []
+        try:
+            res = await self._get_json(
+                "https://api.bilibili.com/x/web-interface/view/detail/tag",
+                params=params,
+                cookies=cookies,
+            )
+            items = res.get("data") or []
+            return [
+                str(t.get("tag_name") or "").strip()
+                for t in items
+                if isinstance(t, dict) and str(t.get("tag_name") or "").strip()
+            ]
+        except Exception as exc:
+            logger.debug(f"拉取视频标签跳过 ({bvid or aid}): {exc}")
+            return []
 
     async def fetch_up_videos(
         self, uid: str, limit: int = 6, cookies: Optional[Dict[str, str]] = None
@@ -539,8 +634,9 @@ class BilibiliClient:
         cookies: Dict[str, str],
         root: int = 0,
         parent: int = 0,
+        at_name_to_mid: Optional[Dict[str, int]] = None,
     ) -> Dict[str, Any]:
-        """发表评论或回复楼层 (/x/v2/reply/add)"""
+        """发表评论或回复楼层 (/x/v2/reply/add)，支持传入 at_name_to_mid 触发真实 @ 蓝字与推送通知"""
         sess = cookies.get("SESSDATA") or ""
         jct = cookies.get("bili_jct") or ""
         if not sess or not jct:
@@ -555,11 +651,14 @@ class BilibiliClient:
             "message": clean_msg[:500],
             "plat": 1,
             "csrf": jct,
+            "statistics": '{"appId":100,"platform":5}',
         }
         if int(root or 0) > 0:
             form["root"] = int(root)
         if int(parent or 0) > 0:
             form["parent"] = int(parent)
+        if at_name_to_mid:
+            form["at_name_to_mid"] = json.dumps(at_name_to_mid, ensure_ascii=False)
 
         res = await self._post_form_json(
             "https://api.bilibili.com/x/v2/reply/add",

@@ -4579,6 +4579,51 @@ function setupProviderEvents() {
 let biliQrTimer = null;
 let biliCurrentSubtab = "logs";
 let biliSelectedTids = [];
+let biliCustomTags = [];
+
+function renderBiliCustomTags() {
+  const wrap = document.getElementById("bili-custom-tags-wrap");
+  if (!wrap) return;
+  if (!biliCustomTags.length) {
+    wrap.innerHTML = `<span style="font-size:12.5px; color:var(--text-secondary);">暂未添加自定义感兴趣标签（请在下方输入并回车添加；不填时默认不过滤标签）</span>`;
+    return;
+  }
+  wrap.innerHTML = "";
+  biliCustomTags.forEach((tag, idx) => {
+    const pill = document.createElement("span");
+    pill.className = "bili-custom-tag-pill";
+    const label = document.createElement("span");
+    label.textContent = `# ${tag}`;
+    const rmBtn = document.createElement("button");
+    rmBtn.type = "button";
+    rmBtn.title = "移除标签";
+    rmBtn.textContent = "×";
+    rmBtn.onclick = () => {
+      biliCustomTags.splice(idx, 1);
+      renderBiliCustomTags();
+    };
+    pill.appendChild(label);
+    pill.appendChild(rmBtn);
+    wrap.appendChild(pill);
+  });
+}
+
+function addBiliCustomTagsFromInput() {
+  const input = document.getElementById("bili-tag-input");
+  if (!input) return;
+  const raw = input.value.trim();
+  if (!raw) return;
+  const items = raw.split(/[,，\n]+/).map((s) => s.trim()).filter(Boolean);
+  let added = 0;
+  items.forEach((t) => {
+    if (!biliCustomTags.includes(t)) {
+      biliCustomTags.push(t);
+      added += 1;
+    }
+  });
+  input.value = "";
+  if (added > 0) renderBiliCustomTags();
+}
 
 async function biliFetch(method, endpoint, body = null) {
   const path = api._resolvePath(endpoint);
@@ -4718,6 +4763,8 @@ async function loadBilibiliLists() {
           posted: "✅ 已发表评论",
           dry_run: "🧪 演练模拟评论",
           skipped: "👀 仅浏览未评论",
+          cooldown: "⏳ 评论冷却中未发",
+          limit_reached: "🚫 今日评论已达上限",
           failed: "❌ 评论失败",
         };
         const badge = statusMap[it.comment_status] || it.comment_status;
@@ -4801,6 +4848,7 @@ async function loadBilibiliPanel() {
     setChk("bili-inject-prompt", cfg.inject_to_prompt);
     setChk("bili-qq-sync", cfg.qq_sync_share_enabled);
     setChk("bili-notify-qq-exhausted", cfg.notify_qq_on_quota_exhausted);
+    setChk("bili-strict-tag-filter", cfg.strict_tag_filter ?? 1);
 
     setVal("bili-daily-token-limit", cfg.daily_token_limit ?? 30000);
     setVal("bili-quota-mode", cfg.quota_persona_mode || "phone_taken");
@@ -4813,12 +4861,14 @@ async function loadBilibiliPanel() {
       cb.checked = sources.includes(cb.value);
     });
 
-    setVal("bili-keywords", (cfg.interest_keywords || []).join(", "));
+    biliCustomTags = Array.isArray(cfg.interest_keywords) ? [...cfg.interest_keywords] : [];
+    renderBiliCustomTags();
     setVal("bili-follow-uids", (cfg.follow_uids || []).join(", "));
     setVal("bili-interval", cfg.interval_minutes ?? 60);
     setVal("bili-jitter", cfg.jitter_minutes ?? 15);
     setVal("bili-poll-sec", cfg.poll_interval_seconds ?? 180);
     setVal("bili-max-videos", cfg.max_videos_per_run ?? 3);
+    setVal("bili-max-age-days", cfg.max_video_age_days ?? 7);
     setVal("bili-min-score", cfg.comment_min_score ?? 8);
     setVal("bili-daily-comments", cfg.daily_comment_limit ?? 5);
     setVal("bili-comment-cooldown", cfg.comment_cooldown_minutes ?? 45);
@@ -4843,10 +4893,24 @@ function initBilibiliHandlers() {
     };
   }
 
+  const btnAddTag = document.getElementById("btn-bili-add-tag");
+  if (btnAddTag) btnAddTag.onclick = addBiliCustomTagsFromInput;
+  const tagInput = document.getElementById("bili-tag-input");
+  if (tagInput) {
+    tagInput.onkeydown = (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        addBiliCustomTagsFromInput();
+      }
+    };
+  }
+
   const btnSave = document.getElementById("btn-bili-save");
   if (btnSave) {
     btnSave.onclick = async () => {
       if (!state.activeCharId) return;
+      // 保存前若输入框里还有未按回车的标签，自动一并加入
+      addBiliCustomTagsFromInput();
       const sources = Array.from(document.querySelectorAll(".bili-source-cb"))
         .filter((cb) => cb.checked)
         .map((cb) => cb.value);
@@ -4860,6 +4924,8 @@ function initBilibiliHandlers() {
         inject_to_prompt: document.getElementById("bili-inject-prompt")?.checked ? 1 : 0,
         qq_sync_share_enabled: document.getElementById("bili-qq-sync")?.checked ? 1 : 0,
         notify_qq_on_quota_exhausted: document.getElementById("bili-notify-qq-exhausted")?.checked ? 1 : 0,
+        strict_tag_filter: document.getElementById("bili-strict-tag-filter")?.checked ? 1 : 0,
+        max_video_age_days: Number(document.getElementById("bili-max-age-days")?.value || 0),
         master_bili_uid: document.getElementById("bili-master-uid")?.value?.trim() || "",
         master_bili_name: document.getElementById("bili-master-name")?.value?.trim() || "",
         daily_token_limit: Number(document.getElementById("bili-daily-token-limit")?.value || 0),
@@ -4867,7 +4933,7 @@ function initBilibiliHandlers() {
         quota_persona_custom: document.getElementById("bili-quota-custom")?.value?.trim() || "",
         sources: sources.length ? sources : ["popular"],
         preferred_tids: biliSelectedTids,
-        interest_keywords: splitList(document.getElementById("bili-keywords")?.value),
+        interest_keywords: [...biliCustomTags],
         follow_uids: splitList(document.getElementById("bili-follow-uids")?.value),
         interval_minutes: Number(document.getElementById("bili-interval")?.value || 60),
         jitter_minutes: Number(document.getElementById("bili-jitter")?.value || 15),

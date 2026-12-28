@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>角色工坊 · Character Studio</title>
-  <link rel="stylesheet" href="style.css?v=20261228d">
+  <link rel="stylesheet" href="style.css?v=20261228e">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -1552,25 +1552,37 @@
         <div class="studio-card" style="margin-top:16px;">
           <h3>🧭 3. 刷站兴趣偏好与防风控配额</h3>
           <div class="bili-toggles-grid" style="margin-bottom:12px;">
+            <label class="bili-toggle-item"><input type="checkbox" class="bili-source-cb" value="latest"> <span>🆕 最新视频</span></label>
             <label class="bili-toggle-item"><input type="checkbox" class="bili-source-cb" value="popular"> <span>🔥 综合热门</span></label>
             <label class="bili-toggle-item"><input type="checkbox" class="bili-source-cb" value="ranking"> <span>🏆 分区排行榜</span></label>
             <label class="bili-toggle-item"><input type="checkbox" class="bili-source-cb" value="search"> <span>🔎 关键词搜索</span></label>
             <label class="bili-toggle-item"><input type="checkbox" class="bili-source-cb" value="up"> <span>⭐ 关注 UP 主动态</span></label>
           </div>
 
+          <label class="bili-toggle-item" style="margin-bottom:12px;">
+            <input type="checkbox" id="bili-strict-tag-filter">
+            <span>🏷️ 严格标签预过滤（刷视频前先查视频标签，未命中下方自定义感兴趣标签直接跳过，0 Token 消耗）</span>
+          </label>
+
           <div class="form-group">
-            <label>偏好分区（勾选后在「分区排行榜」中随机抽取）</label>
-            <div class="bili-chips-wrap" id="bili-partition-chips"></div>
+            <label>🏷️ 自定义感兴趣标签（由你自由添加/删除，决定刷站过滤与搜索偏好）</label>
+            <div class="bili-tag-editor">
+              <div class="bili-custom-tags-wrap" id="bili-custom-tags-wrap"></div>
+              <div class="bili-tag-input-row">
+                <input type="text" id="bili-tag-input" class="studio-input" placeholder="输入自定义标签后按回车或点添加（支持一次用逗号输入多个，如：猫咪, 独立游戏, 二次元）">
+                <button type="button" class="btn btn-primary btn-sm" id="btn-bili-add-tag" style="white-space:nowrap;">+ 添加标签</button>
+              </div>
+            </div>
           </div>
 
-          <div class="form-row-2" style="margin-top:10px;">
-            <div class="form-group">
-              <label>兴趣关键词（用中文或英文逗号分隔）</label>
-              <input type="text" id="bili-keywords" class="studio-input" placeholder="如：猫咪, 美食, 独立游戏, 搞笑">
-            </div>
+          <div class="form-row-2" style="margin-top:12px;">
             <div class="form-group">
               <label>关注 UP 主 UID（逗号分隔，可选）</label>
               <input type="text" id="bili-follow-uids" class="studio-input" placeholder="如：946974, 282994">
+            </div>
+            <div class="form-group">
+              <label>抓取分区来源（可选，仅用于「最新视频 / 分区排行榜」拉取范围）</label>
+              <div class="bili-chips-wrap" id="bili-partition-chips"></div>
             </div>
           </div>
 
@@ -1592,6 +1604,10 @@
               <input type="number" id="bili-max-videos" class="studio-input" min="1" max="10" value="3">
             </div>
             <div class="form-group">
+              <label>仅看最近几天内发布（0 不限）</label>
+              <input type="number" id="bili-max-age-days" class="studio-input" min="0" max="365" value="7">
+            </div>
+            <div class="form-group">
               <label>评论最低兴趣分 (1~10)</label>
               <input type="number" id="bili-min-score" class="studio-input" min="1" max="10" value="8">
             </div>
@@ -1601,7 +1617,7 @@
             </div>
             <div class="form-group">
               <label>评论冷却（分钟）</label>
-              <input type="number" id="bili-comment-cooldown" class="studio-input" min="5" max="720" value="45">
+              <input type="number" id="bili-comment-cooldown" class="studio-input" min="1" max="720" value="45">
             </div>
             <div class="form-group">
               <label>每日路人回复上限</label>
@@ -2259,6 +2275,6 @@
 
   <div id="toast-container" class="toast-container"></div>
   <script src="/api/plugin/page/bridge-sdk.js"></script>
-  <script src="app.js?v=20261228f"></script>
+  <script src="app.js?v=20261228i"></script>
 </body>
 </html>

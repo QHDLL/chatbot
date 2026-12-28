@@ -49,6 +49,8 @@ class BilibiliConfigPayload(BaseModel):
     quota_persona_mode: Optional[str] = None
     quota_persona_custom: Optional[str] = None
     notify_qq_on_quota_exhausted: Optional[int] = None
+    max_video_age_days: Optional[int] = None
+    strict_tag_filter: Optional[int] = None
     respect_sleep: Optional[int] = None
     inject_to_prompt: Optional[int] = None
     qq_sync_share_enabled: Optional[int] = None

@@ -435,44 +435,112 @@ class BilibiliSurfer:
                 cfg.get("bot_uid", ""),
             )
 
-            # 1. 拉取候选视频池
+            # 1. 拉取候选视频池（各来源独立容错，单个接口 -404 不会拖垮整体）
             candidates: List[Dict[str, Any]] = []
+            source_errors: List[str] = []
             sources = cfg.get("sources") or ["popular"]
+
+            async def _safe_fetch(label: str, coro):
+                try:
+                    res_list = await coro
+                    candidates.extend(res_list)
+                except (BilibiliAuthError, BilibiliRiskError):
+                    raise
+                except Exception as exc:
+                    logger.warning(f"[BilibiliSurfer] 来源[{label}]抓取失败（已自动跳过）: {exc}")
+                    source_errors.append(f"{label}: {exc}")
+
             try:
+                if "latest" in sources:
+                    tids = [int(t) for t in (cfg.get("preferred_tids") or []) if int(t) > 0]
+                    chosen_tid = random.choice(tids) if tids else random.choice([1, 4, 36, 160, 188, 211, 217])
+                    await _safe_fetch(
+                        f"最新视频(rid={chosen_tid})",
+                        self.client.fetch_latest_videos(tid=chosen_tid, limit=15, cookies=cookies),
+                    )
+                    if cfg.get("interest_keywords"):
+                        kw = random.choice(cfg["interest_keywords"])
+                        await _safe_fetch(
+                            f"最新搜索({kw})",
+                            self.client.search_videos(keyword=kw, limit=10, cookies=cookies, order="pubdate"),
+                        )
                 if "popular" in sources:
-                    candidates.extend(await self.client.fetch_popular(limit=12, cookies=cookies))
+                    await _safe_fetch("综合热门", self.client.fetch_popular(limit=12, cookies=cookies))
                 if "ranking" in sources:
                     tids = cfg.get("preferred_tids") or [0]
                     chosen_tid = int(random.choice(tids))
-                    candidates.extend(await self.client.fetch_ranking(tid=chosen_tid, limit=10, cookies=cookies))
+                    await _safe_fetch(
+                        f"分区排行(rid={chosen_tid})",
+                        self.client.fetch_ranking(tid=chosen_tid, limit=10, cookies=cookies),
+                    )
                 if "search" in sources and cfg.get("interest_keywords"):
                     kw = random.choice(cfg["interest_keywords"])
-                    candidates.extend(await self.client.search_videos(keyword=kw, limit=8, cookies=cookies))
+                    await _safe_fetch(
+                        f"关键词搜索({kw})",
+                        self.client.search_videos(keyword=kw, limit=8, cookies=cookies),
+                    )
                 if "up" in sources and cfg.get("follow_uids"):
                     up_uid = random.choice(cfg["follow_uids"])
-                    candidates.extend(await self.client.fetch_up_videos(uid=up_uid, limit=6, cookies=cookies))
+                    await _safe_fetch(
+                        f"关注UP({up_uid})",
+                        self.client.fetch_up_videos(uid=up_uid, limit=6, cookies=cookies),
+                    )
             except Exception as exc:
                 self._handle_bili_exception(cid, exc)
                 return {"ok": False, "message": f"抓取 B 站视频失败：{exc}"}
 
-            # 2. 按 bvid 去重并过滤 7 天内已刷视频
+            if not candidates and source_errors:
+                err_msg = "；".join(source_errors[:2])
+                self._last_error[cid] = err_msg
+                return {"ok": False, "message": f"抓取 B 站视频失败：{err_msg}"}
+
+            # 2. 按 bvid 去重 + 发布天数限制预过滤 + 7 天内已刷去重
             unique_map: Dict[str, Dict[str, Any]] = {}
             for v in candidates:
                 bv = v.get("bvid")
                 if bv and bv not in unique_map:
                     unique_map[bv] = v
 
+            max_age_days = int(cfg.get("max_video_age_days") or 0)
+            now_ts = time.time()
+            skipped_by_age = 0
+            skipped_by_tag = 0
+
             fresh: List[Dict[str, Any]] = []
             for bv, v in unique_map.items():
+                pubdate = int(v.get("pubdate") or 0)
+                if max_age_days > 0 and pubdate > 0 and (now_ts - pubdate) > max_age_days * 86400:
+                    skipped_by_age += 1
+                    continue
                 if not await self.db.has_seen_bilibili_bvid(cid, bv, within_days=7):
                     fresh.append(v)
 
             if not fresh:
-                return {"ok": True, "browsed": 0, "message": "暂无新的未刷过视频"}
+                return {
+                    "ok": True,
+                    "browsed": 0,
+                    "skipped_by_age": skipped_by_age,
+                    "skipped_by_tag": 0,
+                    "message": f"暂无符合发布时间要求的新视频（已过滤 {skipped_by_age} 个超期旧视频）",
+                }
 
-            random.shuffle(fresh)
+            # 最新源优先按发布时间倒序微扰，其余源随机打乱
+            if "latest" in sources and len(sources) == 1:
+                fresh.sort(key=lambda x: int(x.get("pubdate") or 0), reverse=True)
+            else:
+                random.shuffle(fresh)
+
             max_videos = max(1, min(10, int(cfg.get("max_videos_per_run") or 3)))
-            selected = fresh[:max_videos]
+            interest_list = [str(k).strip().lower() for k in (cfg.get("interest_keywords") or []) if str(k).strip()]
+            strict_tag_filter = bool(cfg.get("strict_tag_filter", 1)) and len(interest_list) > 0
+
+            def _matches_interest(tags: List[str], title_s: str, tname_s: str) -> List[str]:
+                haystack_items = [t.lower() for t in tags] + [tname_s.lower(), title_s.lower()]
+                matched: List[str] = []
+                for kw in interest_list:
+                    if any(kw in h for h in haystack_items if h):
+                        matched.append(kw)
+                return matched
 
             browsed_results: List[Dict[str, Any]] = []
             sys_prompt = await self._build_persona_prompt(char, is_master=False)
@@ -482,18 +550,45 @@ class BilibiliSurfer:
             dry_run = bool(cfg.get("dry_run", 1))
             at_master = bool(cfg.get("at_master_on_comment", 1))
 
-            for idx, item in enumerate(selected):
+            # 最多预检 max_videos * 5 个候选，凑够 max_videos 个命中标签且未超期的视频后停止
+            max_inspect = min(len(fresh), max_videos * 5)
+            for idx, item in enumerate(fresh[:max_inspect]):
+                if len(browsed_results) >= max_videos:
+                    break
+
                 # 逐条校验 Token 余量
                 exceeded, _ = await self._is_quota_exceeded(cid, cfg)
                 if exceeded:
                     await self._handle_quota_exhausted(char, cfg)
                     break
 
-                if idx > 0:
+                # 零 Token 标签预过滤：刷视频前先查标签，未命中感兴趣标签直接跳过不消耗任何 Token
+                video_tags: List[str] = list(item.get("tags") or [])
+                if strict_tag_filter:
+                    matched_kws = _matches_interest(video_tags, item.get("title") or "", item.get("tname") or "")
+                    if not matched_kws:
+                        if idx > 0:
+                            await asyncio.sleep(random.uniform(0.3, 0.7))
+                        video_tags = await self.client.fetch_video_tags(
+                            bvid=item["bvid"], aid=int(item.get("aid") or 0), cookies=cookies
+                        )
+                        matched_kws = _matches_interest(video_tags, item.get("title") or "", item.get("tname") or "")
+                    if not matched_kws:
+                        skipped_by_tag += 1
+                        continue
+                else:
+                    matched_kws = []
+
+                if len(browsed_results) > 0:
                     await asyncio.sleep(random.uniform(1.2, 2.2))
 
                 try:
                     detail = await self.client.fetch_video_detail(bvid=item["bvid"], cookies=cookies) or item
+                    # 详情里再兜底校验一次发布日期（防止列表接口未带 pubdate）
+                    detail_pub = int(detail.get("pubdate") or item.get("pubdate") or 0)
+                    if max_age_days > 0 and detail_pub > 0 and (now_ts - detail_pub) > max_age_days * 86400:
+                        skipped_by_age += 1
+                        continue
                     aid = int(detail.get("aid") or item.get("aid") or 0)
                     top_comments = await self.client.fetch_top_comments(aid, limit=3, cookies=cookies) if aid else []
                 except Exception as exc:
@@ -503,11 +598,13 @@ class BilibiliSurfer:
                 comments_snippet = "\n".join(
                     f"- {c['uname']}: {c['message']}" for c in top_comments
                 ) or "（暂无热评）"
+                tags_line = "、".join(video_tags[:8]) if video_tags else "无"
 
                 eval_prompt = (
                     f"你正在刷 B 站，刷到了一个视频：\n"
                     f"- 标题：{detail.get('title')}\n"
                     f"- UP主：{detail.get('author')} | 分区：{detail.get('tname')}\n"
+                    f"- 视频标签：{tags_line}\n"
                     f"- 简介：{detail.get('desc') or '无'}\n"
                     f"- 热门评论参考：\n{comments_snippet}\n\n"
                     f"你的个人兴趣偏好：{interest_kws}\n"
@@ -567,7 +664,15 @@ class BilibiliSurfer:
                         else:
                             try:
                                 await asyncio.sleep(random.uniform(2.5, 4.5))
-                                post_res = await self.client.post_comment(aid, comment_text, cookies)
+                                master_uid_str = str(cfg.get("master_bili_uid") or "").strip()
+                                at_map = (
+                                    {master_name: int(master_uid_str)}
+                                    if (at_master and master_name and master_uid_str.isdigit())
+                                    else None
+                                )
+                                post_res = await self.client.post_comment(
+                                    aid, comment_text, cookies, at_name_to_mid=at_map
+                                )
                                 comment_rpid = post_res.get("rpid", "")
                                 comment_status = "posted"
                                 self._auth_invalid[cid] = False
@@ -582,6 +687,7 @@ class BilibiliSurfer:
                                 comment_status = "failed"
                                 self._handle_bili_exception(cid, exc)
                     else:
+                        comment_status = "cooldown" if "冷却" in reason else "limit_reached"
                         logger.info(f"[BilibiliSurfer] 角色 {cid} 跳过发表评论：{reason}")
 
                 await self.db.add_bilibili_log(
@@ -618,12 +724,20 @@ class BilibiliSurfer:
                     break
 
             final_usage = await self.db.get_bilibili_daily_usage(cid)
+            skip_hints: List[str] = []
+            if skipped_by_age > 0:
+                skip_hints.append(f"跳过 {skipped_by_age} 个超期旧视频")
+            if skipped_by_tag > 0:
+                skip_hints.append(f"标签不符零 Token 跳过 {skipped_by_tag} 个")
+            extra_msg = f"（{'，'.join(skip_hints)}）" if skip_hints else ""
             return {
                 "ok": True,
                 "browsed": len(browsed_results),
+                "skipped_by_age": skipped_by_age,
+                "skipped_by_tag": skipped_by_tag,
                 "results": browsed_results,
                 "usage": final_usage,
-                "message": f"本次刷了 {len(browsed_results)} 个视频",
+                "message": f"本次精读了 {len(browsed_results)} 个视频{extra_msg}",
             }
 
     # ------------------------------------------------------------------
