@@ -38,8 +38,39 @@ class PromptBuilder:
         base_persona = character.get("persona_system") or "你是一个性格鲜明、生动有趣的伙伴。"
         sections.append(f"# 角色身份与灵魂设定\n{base_persona}")
 
+        # 称呼、口头禅与禁区词注入（对齐面板角色设定）
+        def _parse_str_list(val: Any) -> List[str]:
+            if isinstance(val, list):
+                return [str(x).strip() for x in val if str(x).strip()]
+            if isinstance(val, str) and val.strip():
+                try:
+                    parsed = json.loads(val)
+                    if isinstance(parsed, list):
+                        return [str(x).strip() for x in parsed if str(x).strip()]
+                except Exception:
+                    return [x.strip() for x in val.split(",") if x.strip()]
+            return []
+
+        use_master = is_master and bool(character.get("enable_master_persona", 1))
+        self_names = _parse_str_list(character.get("master_self_names") if use_master else character.get("self_names")) or _parse_str_list(character.get("self_names"))
+        user_names = _parse_str_list(character.get("master_user_names") if use_master else character.get("user_names")) or _parse_str_list(character.get("user_names"))
+        catchphrases = _parse_str_list(character.get("catchphrases"))
+        forbidden_words = _parse_str_list(character.get("forbidden_words"))
+
+        style_rules: List[str] = []
+        if self_names:
+            style_rules.append(f"- 你的常用自称：{' / '.join(self_names)}")
+        if user_names:
+            style_rules.append(f"- 你对当前对话者的称呼：{' / '.join(user_names)}")
+        if catchphrases:
+            style_rules.append(f"- 你的口头禅/标志表达（自然穿插，勿生硬堆砌）：{' / '.join(catchphrases)}")
+        if forbidden_words:
+            style_rules.append(f"- 【绝对违禁词/禁区表达（严禁出现）】：{'、'.join(forbidden_words)}")
+        if style_rules:
+            sections.append("## 称呼、口头禅与表达禁区\n" + "\n".join(style_rules))
+
         # 性格滑块注入
-        sliders_raw = character.get("sliders")
+        sliders_raw = character.get("master_sliders") if use_master and character.get("master_sliders") else character.get("sliders")
         if sliders_raw:
             try:
                 sliders = json.loads(sliders_raw) if isinstance(sliders_raw, str) else sliders_raw
@@ -180,8 +211,47 @@ class PromptBuilder:
         if mood_summary:
             sections.append(f"# 当前心境与情绪状态\n{mood_summary}")
 
-        # ── 5. 长期认知记忆 ──
+        # ── 5. 长期认知记忆、纠偏红线与用户专属档案 ──
         if char_id:
+            try:
+                from web.studio_context import studio_db
+
+                # 5.1 面板人设纠偏红线 (persona_corrections)
+                corrections = await studio_db.get_persona_corrections(char_id)
+                if corrections:
+                    rule_items = []
+                    for c in corrections[:8]:
+                        fb = (c.get("human_feedback") or "").strip()
+                        ex = (c.get("good_example") or "").strip()
+                        if not fb:
+                            continue
+                        item = f"- 纠偏红线：{fb}"
+                        if ex:
+                            item += f"（推荐示范：{ex}）"
+                        rule_items.append(item)
+                    if rule_items:
+                        sections.append(
+                            "# 【🛑 历史人设避坑铁律与纠偏红线（最高优先级遵从，严禁再犯）】\n"
+                            + "\n".join(rule_items)
+                        )
+
+                # 5.2 用户专属档案 (user_profiles: 好感度、个性标签、永久事实)
+                user_profile = await studio_db.get_user_profile(char_id, str(user_id))
+                if user_profile:
+                    affinity = user_profile.get("affinity", user_profile.get("favorability", 50))
+                    tags = user_profile.get("tags") or []
+                    notes = (user_profile.get("permanent_notes") or "").strip()
+                    profile_lines = [f"- 当前好感度：{affinity}/100"]
+                    if tags:
+                        tags_str = "、".join(tags) if isinstance(tags, list) else str(tags)
+                        profile_lines.append(f"- 对方个性标签：{tags_str}")
+                    if notes:
+                        profile_lines.append(f"- 永久事实备忘：{notes}")
+                    if len(profile_lines) > 1 or affinity != 50.0:
+                        sections.append("# 对该用户的专属认知档案\n" + "\n".join(profile_lines))
+            except Exception as exc:
+                logger.warning(f"Failed to load studio corrections/user_profile: {exc}")
+
             memories = await conversations_repo.get_user_memories(char_id, str(user_id), limit=3)
             if memories:
                 mem_text = "\n".join(f"- {m['summary']}" for m in memories)

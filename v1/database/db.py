@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS characters (
     max_sentence_len INTEGER DEFAULT 25,
     catchphrases TEXT DEFAULT '[]',
     forbidden_words TEXT DEFAULT '[]',
+    mood_trigger_rules TEXT DEFAULT '[]',
     token_threshold_energetic INTEGER DEFAULT 2000,
     token_threshold_exhausted INTEGER DEFAULT 8000,
     sleep_start TEXT DEFAULT '23:30',
@@ -50,6 +51,22 @@ CREATE TABLE IF NOT EXISTS characters (
     split_max_chars INTEGER DEFAULT 40,
     max_split_messages INTEGER DEFAULT 3,
     split_delay_seconds REAL DEFAULT 0.8,
+    llm_provider TEXT DEFAULT 'cloud',
+    llm_api_url TEXT DEFAULT 'https://api.deepseek.com',
+    llm_api_key TEXT DEFAULT '',
+    llm_model TEXT DEFAULT 'deepseek-chat',
+    llm_temperature REAL DEFAULT 0.7,
+    llm_max_tokens INTEGER DEFAULT 2000,
+    llm_is_multimodal INTEGER DEFAULT 0,
+    fallback_enabled INTEGER DEFAULT 1,
+    fallback_ollama_host TEXT DEFAULT 'http://localhost:11434',
+    fallback_ollama_model TEXT DEFAULT 'deepseek-r1:8b',
+    fallback_is_multimodal INTEGER DEFAULT 0,
+    visual_description TEXT DEFAULT '',
+    visual_images TEXT DEFAULT '[]',
+    emoji_reference_image TEXT DEFAULT '',
+    time_gap_threshold_minutes INTEGER DEFAULT 30,
+    llm_provider_id TEXT DEFAULT '',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
@@ -77,7 +94,10 @@ CREATE TABLE IF NOT EXISTS character_emojis (
 CREATE TABLE IF NOT EXISTS session_bindings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     session_id TEXT NOT NULL UNIQUE,
+    session_type TEXT DEFAULT 'group',
     character_id INTEGER NOT NULL,
+    is_enabled INTEGER DEFAULT 1,
+    custom_nickname TEXT DEFAULT '',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
 );
@@ -85,14 +105,18 @@ CREATE TABLE IF NOT EXISTS session_bindings (
 CREATE TABLE IF NOT EXISTS character_moods (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     character_id INTEGER NOT NULL UNIQUE,
-    joy REAL DEFAULT 0.5,
-    anger REAL DEFAULT 0.0,
-    sorrow REAL DEFAULT 0.0,
-    fear REAL DEFAULT 0.0,
-    love REAL DEFAULT 0.5,
-    disgust REAL DEFAULT 0.0,
-    calm REAL DEFAULT 0.8,
-    updated_at REAL DEFAULT 0,
+    happy REAL DEFAULT 50.0,
+    wronged REAL DEFAULT 10.0,
+    tsundere REAL DEFAULT 30.0,
+    lazy REAL DEFAULT 40.0,
+    touched REAL DEFAULT 20.0,
+    shy REAL DEFAULT 15.0,
+    alert REAL DEFAULT 10.0,
+    step_limit REAL DEFAULT 20.0,
+    deadband REAL DEFAULT 3.0,
+    extreme_damping REAL DEFAULT 0.6,
+    overnight_decay REAL DEFAULT 0.25,
+    last_updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
 );
 
@@ -103,7 +127,12 @@ CREATE TABLE IF NOT EXISTS memory_episodes (
     summary TEXT NOT NULL,
     inner_thought TEXT DEFAULT '',
     importance REAL DEFAULT 1.0,
+    half_life_days REAL DEFAULT 30.0,
+    rebound_count INTEGER DEFAULT 0,
+    is_permanent INTEGER DEFAULT 0,
+    embedding TEXT DEFAULT NULL,
     keywords TEXT DEFAULT '',
+    last_recalled_at TEXT DEFAULT CURRENT_TIMESTAMP,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
 );

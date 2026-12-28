@@ -71,16 +71,38 @@ class PermissionsRepository:
             return [dict(r) for r in await cursor.fetchall()]
 
     async def get_stats(self) -> Dict[str, int]:
-        """获取仪表盘总计数据"""
+        """获取仪表盘总计数据（合并统计新表 access_control 与旧白名单/黑名单表）"""
         async with get_connection() as conn:
-            white_user_cur = await conn.execute("SELECT COUNT(*) FROM whitelist WHERE type = 'user'")
-            white_user = (await white_user_cur.fetchone())[0]
+            white_user_ids = set()
+            white_group_ids = set()
+            black_ids = set()
 
-            white_group_cur = await conn.execute("SELECT COUNT(*) FROM whitelist WHERE type = 'group'")
-            white_group = (await white_group_cur.fetchone())[0]
+            try:
+                cur = await conn.execute(
+                    "SELECT target_id, target_type, list_type FROM access_control"
+                )
+                for r in await cur.fetchall():
+                    tid = str(r["target_id"])
+                    if r["list_type"] == "whitelist":
+                        if r["target_type"] == "group":
+                            white_group_ids.add(tid)
+                        else:
+                            white_user_ids.add(tid)
+                    elif r["list_type"] == "blacklist":
+                        black_ids.add(tid)
+            except Exception:
+                pass
 
-            black_cur = await conn.execute("SELECT COUNT(*) FROM blacklist")
-            black = (await black_cur.fetchone())[0]
+            try:
+                for r in await (await conn.execute("SELECT type, qq_number FROM whitelist")).fetchall():
+                    if r["type"] == "group":
+                        white_group_ids.add(str(r["qq_number"]))
+                    else:
+                        white_user_ids.add(str(r["qq_number"]))
+                for r in await (await conn.execute("SELECT user_id FROM blacklist")).fetchall():
+                    black_ids.add(str(r["user_id"]))
+            except Exception:
+                pass
 
             chars_cur = await conn.execute("SELECT COUNT(*) FROM characters")
             chars = (await chars_cur.fetchone())[0]
@@ -92,9 +114,9 @@ class PermissionsRepository:
             convs = (await convs_cur.fetchone())[0]
 
             return {
-                "whitelist_users": white_user,
-                "whitelist_groups": white_group,
-                "blacklisted": black,
+                "whitelist_users": len(white_user_ids),
+                "whitelist_groups": len(white_group_ids),
+                "blacklisted": len(black_ids),
                 "characters": chars,
                 "lines": lines,
                 "conversations": convs

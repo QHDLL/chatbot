@@ -49,13 +49,13 @@ class CharactersRepository:
             return dict(row) if row else None
 
     async def get_character_for_session(self, session_id: str) -> Optional[Dict[str, Any]]:
-        """根据会话 ID 获取绑定的角色，未绑定则回退到默认角色"""
+        """根据会话 ID 获取绑定的角色（仅匹配已启用绑定），未绑定则回退到默认角色"""
         async with get_connection() as conn:
             cursor = await conn.execute(
                 """
                 SELECT c.* FROM characters c
                 JOIN session_bindings b ON c.id = b.character_id
-                WHERE b.session_id = ? LIMIT 1
+                WHERE b.session_id = ? AND COALESCE(b.is_enabled, 1) = 1 LIMIT 1
                 """,
                 (session_id,)
             )
@@ -65,10 +65,18 @@ class CharactersRepository:
         return await self.get_default_character()
 
     async def bind_session_character(self, session_id: str, character_id: int):
+        session_type = "private" if session_id.startswith("private_") else "group"
         async with get_connection() as conn:
             await conn.execute(
-                "INSERT OR REPLACE INTO session_bindings (session_id, character_id) VALUES (?, ?)",
-                (session_id, character_id)
+                """
+                INSERT INTO session_bindings (session_id, session_type, character_id, is_enabled)
+                VALUES (?, ?, ?, 1)
+                ON CONFLICT(session_id) DO UPDATE SET
+                    session_type = excluded.session_type,
+                    character_id = excluded.character_id,
+                    is_enabled = 1
+                """,
+                (session_id, session_type, character_id)
             )
             await conn.commit()
 
