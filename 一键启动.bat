@@ -45,7 +45,7 @@ if errorlevel 1 (
     )
 )
 
-echo [信息] 正在启动 QQ AI 角色伴侣系统...
+echo [信息] 正在启动 chatbot...
 cd /d "%ROOT_DIR%\v1"
 %PY_CMD% "%ROOT_DIR%\v1\main.py"
 if errorlevel 1 pause
