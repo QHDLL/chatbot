@@ -135,11 +135,11 @@ CREATE TABLE IF NOT EXISTS keywords (
 
 CREATE TABLE IF NOT EXISTS conversations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    session_id TEXT NOT NULL,
+    session_key TEXT NOT NULL,
     role TEXT NOT NULL,           -- 'user' | 'assistant'
     content TEXT NOT NULL,
-    sender_id INTEGER,
-    sender_name TEXT DEFAULT '',
+    qq_number INTEGER,
+    nickname TEXT DEFAULT '',
     timestamp REAL NOT NULL
 );
 """
@@ -165,9 +165,41 @@ def get_connection() -> DBContext:
     return DBContext()
 
 
+async def _migrate_conversations_schema(conn: aiosqlite.Connection):
+    """兼容旧版/新机首次建表产生的 conversations 字段差异（session_id -> session_key）"""
+    cursor = await conn.execute("PRAGMA table_info(conversations)")
+    cols = {row["name"] for row in await cursor.fetchall()}
+    if not cols or "session_key" in cols:
+        return
+
+    logger.warning("检测到 conversations 表缺少 session_key 字段，正在自动平滑迁移表结构...")
+    session_expr = "session_id" if "session_id" in cols else "''"
+    qq_expr = "sender_id" if "sender_id" in cols else ("qq_number" if "qq_number" in cols else "0")
+    nick_expr = "sender_name" if "sender_name" in cols else ("nickname" if "nickname" in cols else "''")
+
+    await conn.executescript(f"""
+        CREATE TABLE conversations__migrating (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_key TEXT NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            qq_number INTEGER,
+            nickname TEXT DEFAULT '',
+            timestamp REAL NOT NULL
+        );
+        INSERT INTO conversations__migrating (id, session_key, role, content, qq_number, nickname, timestamp)
+        SELECT id, {session_expr}, role, content, {qq_expr}, {nick_expr}, timestamp
+        FROM conversations;
+        DROP TABLE conversations;
+        ALTER TABLE conversations__migrating RENAME TO conversations;
+    """)
+    logger.info("conversations 表结构迁移完成（session_id -> session_key）")
+
+
 async def init_db():
     """初始化数据库表并执行平滑迁移"""
     DB_DIR.mkdir(parents=True, exist_ok=True)
     async with get_connection() as conn:
         await conn.executescript(INIT_SCHEMA_SQL)
+        await _migrate_conversations_schema(conn)
         await conn.commit()
