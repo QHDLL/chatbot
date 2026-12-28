@@ -33,7 +33,7 @@ if not defined PY_CMD (
 echo [信息] 使用 Python: %PY_CMD%
 
 REM 3. 检查核心依赖是否就绪，缺失时自动安装（优先使用国内镜像源，失败自动切换）
-%PY_CMD% -c "import fastapi, uvicorn, aiosqlite, httpx, websockets, jwt, psutil" >nul 2>&1
+%PY_CMD% -c "import fastapi, uvicorn, aiosqlite, httpx, websockets, jwt, psutil, aiohttp, numpy" >nul 2>&1
 if errorlevel 1 (
     echo [信息] 检测到首次运行或缺少依赖，正在自动安装 v1\requirements.txt ...
     call :install_deps
