@@ -30,6 +30,14 @@ class OneBotClient:
     def set_event_handler(self, handler: Callable[[Dict[str, Any]], Coroutine]):
         self._event_handler = handler
 
+    async def _fetch_login_info(self):
+        """在连接建立后异步查询机器人当前登录的 QQ 账号"""
+        login_res = await self.call_action("get_login_info", {})
+        uid = login_res.get("data", {}).get("user_id")
+        if uid:
+            self.self_id = int(uid)
+            logger.info(f"🤖 机器人 QQ 账号已就绪: {self.self_id}")
+
     async def connect_loop(self):
         """长轮询连接主循环"""
         ws_url = config.get("bot", "ws_url") or "ws://localhost:3001"
@@ -42,12 +50,8 @@ class OneBotClient:
                     self.connected = True
                     logger.info("✅ 成功连接到 NapCat (OneBot v11)！")
 
-                    # 主动获取当前登录 QQ 账号
-                    login_res = await self.call_action("get_login_info", {})
-                    uid = login_res.get("data", {}).get("user_id")
-                    if uid:
-                        self.self_id = int(uid)
-                        logger.info(f"🤖 机器人 QQ 账号已就绪: {self.self_id}")
+                    # 异步获取当前登录 QQ 账号（避免阻塞下方的消息接收循环导致 10 秒超时）
+                    asyncio.create_task(self._fetch_login_info())
 
                     async for raw in ws:
                         try:
@@ -59,11 +63,6 @@ class OneBotClient:
                             # 1. API 响应包唤醒
                             echo = data.get("echo")
                             if echo:
-                                if "get_login_info" in str(echo):
-                                    ret_uid = data.get("data", {}).get("user_id")
-                                    if ret_uid:
-                                        self.self_id = int(ret_uid)
-                                        logger.info(f"🤖 机器人 QQ 账号已就绪: {self.self_id}")
                                 if echo in self._pending_requests:
                                     fut = self._pending_requests.pop(echo)
                                     if not fut.done():
