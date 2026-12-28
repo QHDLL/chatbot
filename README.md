@@ -68,7 +68,7 @@ ollama pull bge-m3
 
 1. **一键启动**：双击根目录 [`一键启动.bat`](file:///e:/chatbot/一键启动.bat)。
    - 脚本会自动探测本机 Python（`.env.local` → 虚拟环境 → 系统 `PATH` → `py -3` → Conda/Anaconda）。
-   - 首次运行若缺少依赖，会自动执行 `pip install -r v1/requirements.txt`。
+   - 首次运行若缺少依赖，会优先从本地离线包 `v1/wheels/` 安装（覆盖 Windows x64 的 Python 3.10 ~ 3.13，无需外网）；若当前 Python 版本不在离线包内，则自动依次尝试清华、阿里云、腾讯云与 PyPI 官方源安装。后续更新 [`v1/requirements.txt`](file:///e:/chatbot/v1/requirements.txt) 后可运行 `python v1/download_wheels.py` 刷新离线包。
    - **首次运行绑定主人**：按终端提示输入你的大号 QQ 号，系统会生成本地强锁文件 `v1/data/master.lock`。
 2. **打开角色工坊**：浏览器访问 `http://localhost:8080`（默认管理密码 `admin123`，建议登录后及时修改）。
    - 在面板中填入你的大模型 `API Key`（支持 DeepSeek、OpenAI 兼容接口或本地 Ollama），配置角色档案、台词语料、表情包与白名单。

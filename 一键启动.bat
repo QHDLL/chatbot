@@ -32,14 +32,19 @@ if not defined PY_CMD (
 
 echo [信息] 使用 Python: %PY_CMD%
 
-REM 3. 检查核心依赖是否就绪，缺失时自动安装
+REM 3. 检查核心依赖是否就绪，缺失时自动安装（优先使用国内镜像源，失败自动切换）
 %PY_CMD% -c "import fastapi, uvicorn, aiosqlite, httpx, websockets, jwt, psutil" >nul 2>&1
 if errorlevel 1 (
     echo [信息] 检测到首次运行或缺少依赖，正在自动安装 v1\requirements.txt ...
-    %PY_CMD% -m pip install -r "%ROOT_DIR%\v1\requirements.txt"
+    call :install_deps
     if errorlevel 1 (
-        echo [错误] 依赖安装失败，请检查网络或手动执行：
-        echo        %PY_CMD% -m pip install -r "%ROOT_DIR%\v1\requirements.txt"
+        echo.
+        echo [错误] 所有镜像源均安装失败，可能原因：
+        echo   1. 网络断开或公司/校园网拦截
+        echo   2. 开启了失效的系统代理（可在命令提示符运行 set HTTP_PROXY= ^& set HTTPS_PROXY= 后重试）
+        echo.
+        echo 可尝试手动执行：
+        echo   %PY_CMD% -m pip install -r "%ROOT_DIR%\v1\requirements.txt" -i https://pypi.tuna.tsinghua.edu.cn/simple --trusted-host pypi.tuna.tsinghua.edu.cn --timeout 60
         pause
         exit /b 1
     )
@@ -99,6 +104,42 @@ for %%P in (
     if exist "%%~P" (
         set "PY_CMD="%%~P""
         exit /b 0
+    )
+)
+exit /b 1
+
+:install_deps
+if exist "%ROOT_DIR%\v1\wheels\*.whl" (
+    echo [信息] 检测到本地离线依赖包 v1\wheels，优先执行离线安装...
+    %PY_CMD% -m pip install --no-index --find-links="%ROOT_DIR%\v1\wheels" -r "%ROOT_DIR%\v1\requirements.txt"
+    if not errorlevel 1 (
+        echo [信息] 离线依赖安装成功。
+        exit /b 0
+    )
+    echo [警告] 本地离线安装失败（可能是当前 Python 版本未包含在离线包中），将自动切换在线镜像源...
+)
+
+if defined PIP_INDEX_URL (
+    echo [信息] 使用 .env.local 指定的镜像源: !PIP_INDEX_URL!
+    %PY_CMD% -m pip install -r "%ROOT_DIR%\v1\requirements.txt" -i "!PIP_INDEX_URL!" --timeout 60 --retries 3
+    if not errorlevel 1 exit /b 0
+    echo [警告] 指定镜像源安装失败，将自动切换备用镜像源...
+)
+
+for %%M in (
+    "https://pypi.tuna.tsinghua.edu.cn/simple|pypi.tuna.tsinghua.edu.cn|清华源"
+    "https://mirrors.aliyun.com/pypi/simple/|mirrors.aliyun.com|阿里云源"
+    "https://mirrors.cloud.tencent.com/pypi/simple|mirrors.cloud.tencent.com|腾讯云源"
+    "https://pypi.org/simple|pypi.org|PyPI官方源"
+) do (
+    for /f "tokens=1,2,3 delims=|" %%U in ("%%~M") do (
+        echo [信息] 正在尝试通过 %%W ^(%%U^) 安装依赖...
+        %PY_CMD% -m pip install -r "%ROOT_DIR%\v1\requirements.txt" -i "%%U" --trusted-host "%%V" --timeout 60 --retries 3
+        if not errorlevel 1 (
+            echo [信息] 依赖安装成功（来源：%%W）。
+            exit /b 0
+        )
+        echo [警告] %%W 安装失败或超时，正在切换下一个源...
     )
 )
 exit /b 1
