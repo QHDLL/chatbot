@@ -118,6 +118,36 @@ async def activate_provider(payload: Dict[str, Any] = Body(...)):
     }
 
 
+@router.post("/providers/bind_character")
+async def bind_character_provider(payload: Dict[str, Any] = Body(...)):
+    """在角色设置页内一键为当前角色热切换服务商与模型"""
+    char_id = payload.get("character_id")
+    pid = str(payload.get("provider_id") or "").strip()
+    model = str(payload.get("model") or "").strip()
+    if not char_id or not pid:
+        raise HTTPException(status_code=400, detail="缺少 character_id 或 provider_id")
+
+    updated_char = await studio_db.bind_character_provider(int(char_id), pid, model=model or None)
+    if not updated_char:
+        raise HTTPException(status_code=404, detail="未找到对应角色或服务商")
+
+    # 同步刷新路由缓存，保证下一条 QQ 消息立即生效
+    try:
+        from web.studio_context import group_router
+        if hasattr(group_router, "clear_cache"):
+            group_router.clear_cache()
+    except Exception:
+        pass
+
+    provider_info = await studio_db.get_llm_provider(pid, include_secret=False)
+    return {
+        "status": "ok",
+        "message": f"已为【{updated_char['name']}】热切换至【{provider_info['name']}】({updated_char['llm_model']})，立即生效！",
+        "character": updated_char,
+        "provider": provider_info,
+    }
+
+
 @router.post("/providers/reset_models")
 async def reset_provider_models(payload: Dict[str, Any] = Body(...)):
     pid = str(payload.get("id") or "").strip()

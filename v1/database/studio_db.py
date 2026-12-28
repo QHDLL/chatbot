@@ -1868,6 +1868,35 @@ class StudioDatabase:
 
         return await self.get_llm_provider(pid, include_secret=True)
 
+    async def bind_character_provider(
+        self, char_id: int, provider_id: str, model: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
+        """为指定角色即时热切换绑定的云端服务商与模型"""
+        provider = await self.get_llm_provider(provider_id, include_secret=True)
+        if not provider:
+            return None
+        chosen_model = (model or "").strip() or provider.get("default_model") or "deepseek-chat"
+        now = datetime.now(timezone.utc).isoformat()
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute(
+                """UPDATE characters SET
+                    llm_provider = 'cloud',
+                    llm_provider_id = ?,
+                    llm_api_url = ?,
+                    llm_model = ?,
+                    updated_at = ?
+                WHERE id = ?""",
+                (
+                    provider["id"],
+                    provider.get("base_url") or "",
+                    chosen_model,
+                    now,
+                    int(char_id),
+                ),
+            )
+            await db.commit()
+        return await self.get_character_by_id(int(char_id))
+
     async def reset_builtin_provider_models(self, provider_id: str) -> Optional[Dict[str, Any]]:
         pid = str(provider_id or "").strip()
         preset = next((x for x in BUILTIN_LLM_PROVIDERS if x["id"] == pid), None)

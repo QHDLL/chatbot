@@ -412,20 +412,18 @@ async function selectCharacter(charId) {
   if (rCloud) rCloud.checked = isCloud;
   if (rLocal) rLocal.checked = !isCloud;
 
-  // 云端字段
-  const providerSelEl = document.getElementById("select-char-provider-id");
-  if (providerSelEl) {
-    const pidVal = detail.llm_provider_id || "";
-    providerSelEl.value = pidVal;
-    if (providerSelEl.value !== pidVal) providerSelEl.value = "";
-  }
+  // 云端字段（与内嵌多服务商卡片同步）
+  const providerIdEl = document.getElementById("input-char-provider-id");
+  if (providerIdEl) providerIdEl.value = detail.llm_provider_id || "";
   const cloudUrlEl = document.getElementById("input-char-api-url");
-  if (cloudUrlEl) cloudUrlEl.value = isCloud ? (detail.llm_api_url || "https://api.deepseek.com") : "https://api.deepseek.com";
+  if (cloudUrlEl) cloudUrlEl.value = isCloud ? (detail.llm_api_url || "https://api.deepseek.com/v1") : "https://api.deepseek.com/v1";
   const cloudKeyEl = document.getElementById("input-char-api-key");
   if (cloudKeyEl) cloudKeyEl.value = detail.llm_api_key || "";
   const cloudModelEl = document.getElementById("input-char-model-name");
   if (cloudModelEl) cloudModelEl.value = isCloud ? (detail.llm_model || "deepseek-chat") : "deepseek-chat";
-  syncCharProviderSelectionUI();
+  if (typeof renderProviderList === "function") {
+    renderProviderList();
+  }
   const cloudTempEl = document.getElementById("input-char-temperature");
   if (cloudTempEl) cloudTempEl.value = isCloud ? (detail.llm_temperature ?? 0.7) : 0.7;
   const cloudTokensEl = document.getElementById("input-char-max-tokens");
@@ -1192,7 +1190,7 @@ function setupEventListeners() {
 
       const payload = {
         provider: isCloud ? "cloud" : "local",
-        provider_id: isCloud ? (document.getElementById("select-char-provider-id")?.value || "") : "",
+        provider_id: isCloud ? (document.getElementById("input-char-provider-id")?.value || "") : "",
         api_url: isCloud ? (document.getElementById("input-char-api-url")?.value.trim() || "") : (document.getElementById("input-char-local-host")?.value.trim() || ""),
         api_key: isCloud ? (document.getElementById("input-char-api-key")?.value.trim() || "") : "",
         model: isCloud ? (document.getElementById("input-char-model-name")?.value.trim() || "") : (document.getElementById("input-char-local-model")?.value.trim() || ""),
@@ -1306,7 +1304,7 @@ function setupEventListeners() {
       }
       const isCloud = document.getElementById("radio-provider-cloud")?.checked ?? true;
       const provider = isCloud ? "cloud" : "local";
-      const llm_provider_id = isCloud ? (document.getElementById("select-char-provider-id")?.value || "") : "";
+      const llm_provider_id = isCloud ? (document.getElementById("input-char-provider-id")?.value || "") : "";
       let llm_api_url = "";
       let llm_api_key = "";
       let llm_model = "";
@@ -3714,98 +3712,36 @@ const THIRD_PARTY_PROVIDER_PRESETS = [
   },
 ];
 
+function getEffectiveCharProviderId() {
+  const charPid = document.getElementById("input-char-provider-id")?.value?.trim() || state.activeChar?.llm_provider_id || "";
+  if (charPid && charPid !== "global") return charPid;
+  return state.activeProviderId || "";
+}
+
+function updateCharProviderSummary() {
+  const summaryEl = document.getElementById("provider-active-summary");
+  if (!summaryEl) return;
+  const charName = state.activeChar?.name || "当前角色";
+  const effectivePid = getEffectiveCharProviderId();
+  const target = state.providers.find((p) => p.id === effectivePid);
+  const activeModel = document.getElementById("input-char-model-name")?.value?.trim() || target?.default_model || "未设模型";
+  if (target) {
+    summaryEl.textContent = `【${charName}】当前使用：${target.name} · ${activeModel}`;
+  } else {
+    summaryEl.textContent = `【${charName}】当前使用：自定义 / 未绑定`;
+  }
+}
+
 async function loadProviders() {
   try {
     const res = await api.get("api/studio/providers");
     if (!res || !Array.isArray(res.providers)) return;
     state.providers = res.providers;
     state.activeProviderId = res.active_provider_id || "";
-
-    const cntEl = document.getElementById("count-providers");
-    if (cntEl) cntEl.textContent = String(state.providers.length);
-
-    const active = state.providers.find((p) => p.is_active);
-    const summaryEl = document.getElementById("provider-active-summary");
-    if (summaryEl) {
-      if (active) {
-        summaryEl.textContent = `当前启用：${active.name} · ${active.default_model || "未设模型"}`;
-      } else {
-        summaryEl.textContent = "当前启用：未选择";
-      }
-    }
-
     renderProviderList();
-    populateCharProviderDropdown();
   } catch (err) {
     console.error("Failed to load providers:", err);
   }
-}
-
-function populateCharProviderDropdown() {
-  const sel = document.getElementById("select-char-provider-id");
-  if (!sel) return;
-  const prevVal = state.activeChar?.llm_provider_id ?? sel.value;
-  const active = state.providers.find((p) => p.is_active);
-  const activeHint = active ? `（当前：${active.name} / ${active.default_model || "默认"}）` : "";
-
-  let html = `<option value="global">🔄 跟随全局当前启用服务商${escapeHtml(activeHint)}</option>`;
-  state.providers.forEach((p) => {
-    const dot = p.has_key ? "🟢" : "🔴";
-    html += `<option value="${escapeHtml(p.id)}">${dot} ${escapeHtml(p.name)} (${escapeHtml(p.id)})</option>`;
-  });
-  html += `<option value="">✏️ 手动单独填写（仅当前角色）</option>`;
-  sel.innerHTML = html;
-
-  if (prevVal !== undefined && prevVal !== null) {
-    sel.value = prevVal;
-    if (sel.value !== prevVal) sel.value = "";
-  }
-  syncCharProviderSelectionUI();
-}
-
-function syncCharProviderSelectionUI() {
-  const sel = document.getElementById("select-char-provider-id");
-  const manualWrap = document.getElementById("wrap-char-manual-cloud-fields");
-  const modelWrap = document.getElementById("wrap-char-provider-model");
-  const modelSel = document.getElementById("select-char-provider-model");
-  if (!sel) return;
-
-  const val = sel.value;
-  if (val === "global") {
-    if (manualWrap) manualWrap.style.display = "none";
-    if (modelWrap) modelWrap.style.display = "none";
-    return;
-  }
-
-  if (val) {
-    const target = state.providers.find((p) => p.id === val);
-    if (manualWrap) manualWrap.style.display = "none";
-    if (modelWrap && modelSel && target) {
-      modelWrap.style.display = "block";
-      const curModel = document.getElementById("input-char-model-name")?.value?.trim() || target.default_model || "";
-      const models = Array.isArray(target.models) ? target.models : [];
-      let mHtml = "";
-      const hasCur = models.some((m) => m.id === curModel);
-      if (curModel && !hasCur) {
-        mHtml += `<option value="${escapeHtml(curModel)}">${escapeHtml(curModel)}</option>`;
-      }
-      models.forEach((m) => {
-        mHtml += `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name || m.id)}</option>`;
-      });
-      if (!mHtml) {
-        mHtml = `<option value="${escapeHtml(target.default_model || "")}">${escapeHtml(target.default_model || "默认模型")}</option>`;
-      }
-      modelSel.innerHTML = mHtml;
-      if (curModel) modelSel.value = curModel;
-      const modelInput = document.getElementById("input-char-model-name");
-      if (modelInput && modelSel.value) modelInput.value = modelSel.value;
-    }
-    return;
-  }
-
-  // 手动单独填写模式
-  if (manualWrap) manualWrap.style.display = "block";
-  if (modelWrap) modelWrap.style.display = "none";
 }
 
 function ensureProviderDraft(p) {
@@ -3828,21 +3764,26 @@ function renderProviderList() {
   const listEl = document.getElementById("provider-list");
   if (!listEl) return;
 
+  updateCharProviderSummary();
+
   if (!state.providers.length) {
     listEl.innerHTML = `<div class="provider-card" style="color:var(--text-secondary);">暂无已配置的服务商，请在下方添加。</div>`;
     return;
   }
 
+  const effectivePid = getEffectiveCharProviderId();
+
   listEl.innerHTML = state.providers
     .map((p) => {
+      const isCharActive = p.id === effectivePid;
       const isEditing = state.editingProviderId === p.id;
       const dotCls = p.has_key ? "dot-ok" : "dot-empty";
       const dotTitle = p.has_key ? `已配置密钥 (${p.api_key_masked})` : "未配置 API 密钥";
       const customBadge = p.is_builtin ? "" : `<span class="provider-tag-custom">自定义</span>`;
-      const activeBadge = p.is_active ? `<span class="provider-tag-active">● 当前启用</span>` : "";
-      const useBtn = p.is_active
+      const activeBadge = isCharActive ? `<span class="provider-tag-active">● 当前角色已启用</span>` : "";
+      const useBtn = isCharActive
         ? ""
-        : `<button type="button" class="provider-btn-use" onclick="window.activateProvider('${escapeHtml(p.id)}')">⚡ 设为当前</button>`;
+        : `<button type="button" class="provider-btn-use" onclick="window.activateProvider('${escapeHtml(p.id)}')">⚡ 切换使用</button>`;
       const delBtn = p.is_builtin
         ? ""
         : `<button type="button" class="provider-btn-del" onclick="window.deleteProvider('${escapeHtml(p.id)}')">删除</button>`;
@@ -3951,14 +3892,14 @@ function renderProviderList() {
             <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px; flex-wrap:wrap;">
               <button type="button" class="btn btn-secondary" onclick="window.testProviderCard('${escapeHtml(p.id)}')">⚡ 测试连通性</button>
               <button type="button" class="btn btn-primary" onclick="window.saveProviderCard('${escapeHtml(p.id)}', false)">💾 保存配置</button>
-              <button type="button" class="btn btn-success" onclick="window.saveProviderCard('${escapeHtml(p.id)}', true)">🚀 保存并立即热切换</button>
+              <button type="button" class="btn btn-success" onclick="window.saveProviderCard('${escapeHtml(p.id)}', true)">🚀 保存并给当前角色启用</button>
             </div>
           </div>
         `;
       }
 
       return `
-        <div class="provider-card ${p.is_active ? "is-active" : ""}">
+        <div class="provider-card ${isCharActive ? "is-active" : ""}">
           <div class="provider-card-header">
             <div class="provider-card-title-wrap">
               <span class="provider-card-name">${escapeHtml(p.name)}</span>
@@ -4071,29 +4012,48 @@ window.saveProviderCard = async (pid, activateAfter = false) => {
       return;
     }
     if (activateAfter) {
-      const actRes = await api.post("api/studio/providers/activate", {
-        id: pid,
-        default_model: payload.default_model,
-      });
-      showToast(actRes?.message || "已保存并热切换成功！");
+      await window.activateProvider(pid, payload.default_model);
     } else {
       showToast(res?.message || "服务商配置已保存！");
+      delete state.providerDrafts[pid];
+      await loadProviders();
     }
-    delete state.providerDrafts[pid];
-    await loadProviders();
   } catch (err) {
     showToast(`保存失败: ${err.message || err}`, "error");
   }
 };
 
-window.activateProvider = async (pid) => {
+window.activateProvider = async (pid, explicitModel = "") => {
+  const charId = state.activeCharId;
+  const p = state.providers.find((x) => x.id === pid);
+  const chosenModel = explicitModel || state.providerDrafts[pid]?.default_model || p?.default_model || "";
+
   try {
-    const res = await api.post("api/studio/providers/activate", { id: pid });
+    let res;
+    if (charId) {
+      res = await api.post("api/studio/providers/bind_character", {
+        character_id: charId,
+        provider_id: pid,
+        model: chosenModel,
+      });
+    } else {
+      res = await api.post("api/studio/providers/activate", { id: pid, default_model: chosenModel });
+    }
     if (res?.detail) {
       showToast(`切换失败: ${res.detail}`, "error");
       return;
     }
-    showToast(res?.message || "已热切换服务商！");
+    if (res?.character) {
+      state.activeChar = res.character;
+      const pidEl = document.getElementById("input-char-provider-id");
+      if (pidEl) pidEl.value = res.character.llm_provider_id || pid;
+      const urlEl = document.getElementById("input-char-api-url");
+      if (urlEl) urlEl.value = res.character.llm_api_url || p?.base_url || "";
+      const modelEl = document.getElementById("input-char-model-name");
+      if (modelEl) modelEl.value = res.character.llm_model || chosenModel;
+    }
+    delete state.providerDrafts[pid];
+    showToast(res?.message || "已为当前角色热切换服务商！");
     await loadProviders();
   } catch (err) {
     showToast(`切换失败: ${err.message || err}`, "error");
@@ -4317,23 +4277,5 @@ function setupProviderEvents() {
     };
   }
 
-  // 角色编辑页联动：服务商下拉与模型下拉
-  const charProviderSel = document.getElementById("select-char-provider-id");
-  if (charProviderSel) {
-    charProviderSel.onchange = () => syncCharProviderSelectionUI();
-  }
-  const charModelSel = document.getElementById("select-char-provider-model");
-  if (charModelSel) {
-    charModelSel.onchange = () => {
-      const modelInput = document.getElementById("input-char-model-name");
-      if (modelInput) modelInput.value = charModelSel.value;
-    };
-  }
-  const btnGotoProviders = document.getElementById("btn-goto-providers");
-  if (btnGotoProviders) {
-    btnGotoProviders.onclick = () => {
-      const navBtn = document.querySelector('.nav-tab[data-tab="tab-providers"]');
-      if (navBtn) navBtn.click();
-    };
-  }
+  // 清理已废弃的旧下拉监听占位
 }
