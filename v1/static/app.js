@@ -119,6 +119,7 @@ const state = {
   activeProviderId: "",
   editingProviderId: null,
   providerDrafts: {},
+  newProviderModels: [{ id: "", name: "" }],
 };
 
 // ==========================================
@@ -3772,6 +3773,7 @@ function renderProviderList() {
   }
 
   const effectivePid = getEffectiveCharProviderId();
+  const currentCharModel = document.getElementById("input-char-model-name")?.value?.trim() || state.activeChar?.llm_model || "";
 
   listEl.innerHTML = state.providers
     .map((p) => {
@@ -3788,6 +3790,28 @@ function renderProviderList() {
         ? ""
         : `<button type="button" class="provider-btn-del" onclick="window.deleteProvider('${escapeHtml(p.id)}')">删除</button>`;
 
+      // 折叠态多模型快速热切换胶囊栏（支持多个模型共存并一键切换）
+      const pModels = Array.isArray(p.models) ? p.models : [];
+      let chipsHtml = "";
+      if (!isEditing && pModels.length > 0) {
+        chipsHtml = `
+          <div class="provider-model-chips">
+            ${pModels
+              .map((m) => {
+                const isThisModelActive = isCharActive && (currentCharModel === m.id || (!currentCharModel && p.default_model === m.id));
+                return `
+                  <button type="button" class="provider-model-chip ${isThisModelActive ? "active" : ""}"
+                    onclick="window.activateProvider('${escapeHtml(p.id)}', '${escapeHtml(m.id)}')"
+                    title="点击立即为当前角色热切换至 ${escapeHtml(p.name)} / ${escapeHtml(m.id)}">
+                    ${isThisModelActive ? "✓ " : ""}${escapeHtml(m.name || m.id)}
+                  </button>
+                `;
+              })
+              .join("")}
+          </div>
+        `;
+      }
+
       let editorHtml = "";
       if (isEditing) {
         const draft = ensureProviderDraft(p);
@@ -3799,12 +3823,12 @@ function renderProviderList() {
             const isDef = m.id === draft.default_model;
             return `
               <div class="provider-model-row">
-                <input type="text" class="studio-input" value="${escapeHtml(m.id)}" placeholder="模型 ID"
-                  onchange="window.updateDraftModel('${escapeHtml(p.id)}', ${idx}, 'id', this.value)">
+                <input type="text" class="studio-input" value="${escapeHtml(m.id)}" placeholder="模型 ID（如 DeepSeek-V4.1-Flash）"
+                  oninput="window.updateDraftModel('${escapeHtml(p.id)}', ${idx}, 'id', this.value)">
                 <input type="text" class="studio-input" value="${escapeHtml(m.name || m.id)}" placeholder="显示名称"
-                  onchange="window.updateDraftModel('${escapeHtml(p.id)}', ${idx}, 'name', this.value)">
+                  oninput="window.updateDraftModel('${escapeHtml(p.id)}', ${idx}, 'name', this.value)">
                 <button type="button" class="provider-model-default-btn ${isDef ? "is-default" : ""}"
-                  onclick="window.setDraftDefaultModel('${escapeHtml(p.id)}', ${idx})" title="设为该服务商默认模型">
+                  onclick="window.setDraftDefaultModel('${escapeHtml(p.id)}', ${idx})" title="设为首选默认模型">
                   ${isDef ? "★ 默认" : "☆ 设默认"}
                 </button>
                 <button type="button" class="provider-btn-del" onclick="window.removeDraftModel('${escapeHtml(p.id)}', ${idx})" title="删除模型">🗑️</button>
@@ -3872,7 +3896,7 @@ function renderProviderList() {
             <div class="provider-models-header">
               <div>
                 <div style="font-size:13.5px; font-weight:600; color:var(--text-primary);">模型目录</div>
-                <div style="font-size:12px; color:var(--text-secondary);">已配置 ${(draft.models || []).length} 个模型，点击「设默认」切换首选模型</div>
+                <div style="font-size:12px; color:var(--text-secondary);">已自定义模型目录（共 ${(draft.models || []).length} 个模型共存）</div>
               </div>
               <div class="provider-models-links">
                 ${
@@ -3881,18 +3905,24 @@ function renderProviderList() {
                     : ""
                 }
                 <button type="button" class="provider-link-btn" onclick="window.fetchModelsForProvider('${escapeHtml(p.id)}')">获取可用模型</button>
-                <button type="button" class="provider-link-btn" style="color:var(--accent-cyan);" onclick="window.addDraftModel('${escapeHtml(p.id)}')">+ 添加模型</button>
               </div>
             </div>
 
-            <div>${modelsRows || `<div style="font-size:12.5px; color:var(--text-secondary); padding:8px 0;">暂无模型，可点击右上角「获取可用模型」或「+ 添加模型」。</div>`}</div>
+            <div>${modelsRows || `<div style="font-size:12.5px; color:var(--text-secondary); padding:8px 0;">暂无模型，可点击下方「+ 添加模型」或右上角「获取可用模型」。</div>`}</div>
+
+            <div style="margin-top:8px;">
+              <button type="button" class="provider-btn-edit" onclick="window.addDraftModel('${escapeHtml(p.id)}')">+ 添加模型</button>
+            </div>
 
             ${testBannerHtml}
 
-            <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px; flex-wrap:wrap;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:14px; flex-wrap:wrap;">
               <button type="button" class="btn btn-secondary" onclick="window.testProviderCard('${escapeHtml(p.id)}')">⚡ 测试连通性</button>
-              <button type="button" class="btn btn-primary" onclick="window.saveProviderCard('${escapeHtml(p.id)}', false)">💾 保存配置</button>
-              <button type="button" class="btn btn-success" onclick="window.saveProviderCard('${escapeHtml(p.id)}', true)">🚀 保存并给当前角色启用</button>
+              <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                <button type="button" class="provider-btn-edit" onclick="window.toggleProviderEditor('${escapeHtml(p.id)}')">取消</button>
+                <button type="button" class="btn btn-primary" onclick="window.saveProviderCard('${escapeHtml(p.id)}', false)">💾 保存</button>
+                <button type="button" class="btn btn-success" onclick="window.saveProviderCard('${escapeHtml(p.id)}', true)">🚀 保存并给当前角色启用</button>
+              </div>
             </div>
           </div>
         `;
@@ -3906,7 +3936,7 @@ function renderProviderList() {
               ${customBadge}
               <span class="provider-status-dot ${dotCls}" title="${escapeHtml(dotTitle)}"></span>
               ${activeBadge}
-              <span class="provider-card-meta">${escapeHtml(p.base_url)} · ${escapeHtml(p.default_model || "未设模型")}</span>
+              <span class="provider-card-meta">${escapeHtml(p.base_url)} · 共 ${pModels.length} 个模型</span>
             </div>
             <div class="provider-card-actions">
               ${useBtn}
@@ -3914,6 +3944,7 @@ function renderProviderList() {
               ${delBtn}
             </div>
           </div>
+          ${chipsHtml}
           ${editorHtml}
         </div>
       `;
@@ -4151,7 +4182,52 @@ window.testProviderCard = async (pid) => {
   }
 };
 
+function renderNewProviderModels() {
+  const listEl = document.getElementById("new-provider-models-list");
+  if (!listEl) return;
+  if (!Array.isArray(state.newProviderModels) || state.newProviderModels.length === 0) {
+    state.newProviderModels = [{ id: "", name: "" }];
+  }
+  listEl.innerHTML = state.newProviderModels
+    .map(
+      (m, idx) => `
+        <div class="provider-model-row">
+          <input type="text" class="studio-input" value="${escapeHtml(m.id)}" placeholder="模型 ID（如 DeepSeek-V4.1-Flash）"
+            oninput="window.updateNewProviderModel(${idx}, 'id', this.value)">
+          <input type="text" class="studio-input" value="${escapeHtml(m.name)}" placeholder="显示名称（留空同 ID）"
+            oninput="window.updateNewProviderModel(${idx}, 'name', this.value)">
+          <button type="button" class="provider-btn-del" onclick="window.removeNewProviderModel(${idx})" title="删除此模型">🗑️</button>
+        </div>
+      `
+    )
+    .join("");
+}
+
+window.updateNewProviderModel = (idx, key, val) => {
+  if (state.newProviderModels[idx]) {
+    state.newProviderModels[idx][key] = val.trim();
+  }
+};
+
+window.removeNewProviderModel = (idx) => {
+  state.newProviderModels.splice(idx, 1);
+  if (state.newProviderModels.length === 0) {
+    state.newProviderModels.push({ id: "", name: "" });
+  }
+  renderNewProviderModels();
+};
+
 function setupProviderEvents() {
+  renderNewProviderModels();
+
+  const btnAddNewModel = document.getElementById("btn-add-new-provider-model");
+  if (btnAddNewModel) {
+    btnAddNewModel.onclick = () => {
+      state.newProviderModels.push({ id: "", name: "" });
+      renderNewProviderModels();
+    };
+  }
+
   const btnRefresh = document.getElementById("btn-refresh-providers");
   if (btnRefresh) btnRefresh.onclick = () => loadProviders();
 
@@ -4189,7 +4265,8 @@ function setupProviderEvents() {
         document.getElementById("new-provider-name").value = preset.name;
         document.getElementById("new-provider-url").value = preset.base_url;
         document.getElementById("new-provider-protocol").value = preset.protocol;
-        document.getElementById("new-provider-model").value = preset.model;
+        state.newProviderModels = [{ id: preset.model, name: preset.model }];
+        renderNewProviderModels();
         switchAddMode("custom");
         document.getElementById("new-provider-key")?.focus();
         showToast(`已填入【${preset.name}】模板，请输入 API 密钥后点击保存`);
@@ -4216,10 +4293,11 @@ function setupProviderEvents() {
           return;
         }
         if (res.models && res.models.length > 0) {
-          document.getElementById("new-provider-model").value = res.models[0].id;
-          showToast(`检测到 ${res.models.length} 个模型，已自动填入首个模型: ${res.models[0].id}`);
+          state.newProviderModels = res.models.slice(0, 50).map((m) => ({ id: m.id, name: m.name || m.id }));
+          renderNewProviderModels();
+          showToast(`成功拉取 ${res.models.length} 个可用模型并填入模型目录！`);
         } else {
-          showToast("未返回模型列表，请手动填写模型 ID", "warning");
+          showToast("未返回模型列表，请手动点击「+ 添加模型」填写", "warning");
         }
       } catch (err) {
         showToast(`拉取失败: ${err.message || err}`, "error");
@@ -4236,7 +4314,10 @@ function setupProviderEvents() {
       const base_url = document.getElementById("new-provider-url")?.value?.trim() || "";
       const protocol = document.getElementById("new-provider-protocol")?.value || "openai_chat";
       const api_key = document.getElementById("new-provider-key")?.value?.trim() || "";
-      const initModel = document.getElementById("new-provider-model")?.value?.trim() || "";
+      const models = (state.newProviderModels || [])
+        .filter((m) => m.id && m.id.trim())
+        .map((m) => ({ id: m.id.trim(), name: (m.name || m.id).trim() }));
+      const default_model = models[0]?.id || "";
 
       if (!id || !/^[a-z][a-z0-9_-]{1,47}$/.test(id)) {
         showToast("Provider ID 须以小写字母开头，仅含小写字母/数字/下划线/连字符", "warning");
@@ -4247,7 +4328,6 @@ function setupProviderEvents() {
         return;
       }
 
-      const models = initModel ? [{ id: initModel, name: initModel }] : [];
       try {
         const res = await api.post("api/studio/providers/save", {
           id,
@@ -4256,19 +4336,21 @@ function setupProviderEvents() {
           protocol,
           api_key,
           models,
-          default_model: initModel,
+          default_model,
         });
         if (res?.detail) {
           showToast(`添加失败: ${res.detail}`, "error");
           return;
         }
-        showToast(res?.message || `已添加服务商【${name}】`);
-        ["new-provider-id", "new-provider-name", "new-provider-url", "new-provider-key", "new-provider-model"].forEach(
+        showToast(res?.message || `已添加服务商【${name}】（含 ${models.length} 个模型）`);
+        ["new-provider-id", "new-provider-name", "new-provider-url", "new-provider-key"].forEach(
           (elId) => {
             const el = document.getElementById(elId);
             if (el) el.value = "";
           }
         );
+        state.newProviderModels = [{ id: "", name: "" }];
+        renderNewProviderModels();
         state.editingProviderId = id;
         await loadProviders();
       } catch (err) {
