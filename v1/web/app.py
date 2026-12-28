@@ -46,18 +46,20 @@ def create_app() -> FastAPI:
     # 挂载角色工坊 Character Studio 核心路由
     app.include_router(studio_router)
 
+    no_cache_headers = {"Cache-Control": "no-cache, no-store, must-revalidate", "Pragma": "no-cache"}
+
     # 根路由与静态前端主页
     @app.get("/")
     async def index():
-        return FileResponse(str(STATIC_DIR / "index.html"))
+        return FileResponse(str(STATIC_DIR / "index.html"), headers=no_cache_headers)
 
     @app.get("/style.css")
     async def root_style_css():
-        return FileResponse(str(STATIC_DIR / "style.css"), media_type="text/css")
+        return FileResponse(str(STATIC_DIR / "style.css"), media_type="text/css", headers=no_cache_headers)
 
     @app.get("/app.js")
     async def root_app_js():
-        return FileResponse(str(STATIC_DIR / "app.js"), media_type="application/javascript")
+        return FileResponse(str(STATIC_DIR / "app.js"), media_type="application/javascript", headers=no_cache_headers)
 
     @app.get("/api/plugin/page/bridge-sdk.js")
     async def bridge_sdk_mock():
