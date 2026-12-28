@@ -23,30 +23,48 @@ class PermissionManager:
 
     async def check_access(self, user_id: int, group_id: Optional[int] = None) -> Tuple[bool, str]:
         """
-        统一权限校验：
+        统一权限校验（实时读取数据库，面板增删白名单/黑名单无需重启立即生效）：
         1. 主人直接放行
-        2. 黑名单用户一律拒绝
-        3. 私聊/群聊白名单判定
+        2. 黑名单用户/群一律拒绝（同时兼容 studio_db.access_control 与旧 blacklist 表）
+        3. 群聊/私聊白名单判定（同时兼容 studio_db.access_control 与旧 whitelist 表）
         """
         if self.is_master(user_id):
             return True, "master"
 
-        # 黑名单校验
-        is_blacklisted = await permissions_repo.is_blacklisted(user_id, group_id or 0)
-        if is_blacklisted:
+        from web.studio_context import studio_db
+
+        user_str = str(user_id).strip()
+        group_str = str(group_id).strip() if group_id else ""
+
+        # 黑名单校验（新旧表双查）
+        if await studio_db.is_blacklisted(user_str):
+            return False, "blacklisted"
+        if group_str and await studio_db.is_blacklisted(group_str):
+            return False, "group_blacklisted"
+        if await permissions_repo.is_blacklisted(user_id, group_id or 0):
             return False, "blacklisted"
 
-        # 白名单校验
+        # 白名单校验（实时查库，无需重启）
         if group_id:
-            # 群聊：检查群是否在白名单中
-            in_group_white = await permissions_repo.is_whitelisted("group", group_id)
-            if not in_group_white:
+            # 群聊：若开启了群聊严格白名单模式，则检查群是否在白名单中
+            is_group_strict = await studio_db.get_group_whitelist_mode()
+            if not is_group_strict:
+                return True, "group_open_mode"
+            in_studio_group = await studio_db.is_group_whitelisted(group_str)
+            in_legacy_group = await permissions_repo.is_whitelisted("group", group_id)
+            if not (in_studio_group or in_legacy_group):
                 return False, "group_not_in_whitelist"
             return True, "group_whitelisted"
         else:
-            # 私聊：检查私聊用户是否在白名单中
-            in_user_white = await permissions_repo.is_whitelisted("user", user_id)
-            if not in_user_white:
+            # 私聊：检查用户是否在 studio_db.access_control 白名单或旧 whitelist 表中
+            user_access = await studio_db.get_user_access(user_str)
+            in_studio_user = bool(
+                user_access
+                and user_access.get("list_type") == "whitelist"
+                and user_access.get("allow_chat", 1)
+            )
+            in_legacy_user = await permissions_repo.is_whitelisted("user", user_id)
+            if not (in_studio_user or in_legacy_user):
                 return False, "user_not_in_whitelist"
             return True, "user_whitelisted"
 
@@ -213,7 +231,7 @@ class PermissionManager:
                 f"专属态度、爱称与护短特权已全量激活~"
             )
 
-        # ── 9. 白名单与黑名单管理（主人特权） ──
+        # ── 9. 白名单与黑名单管理（主人特权，同步写入 studio_db 与旧表，实时生效） ──
         if action in ("加白名单", "添加白名单", "add_white"):
             if not self.is_master(user_id):
                 return "⚠️ 该指令为主人专用特权指令。"
@@ -221,8 +239,18 @@ class PermissionManager:
                 return "❌ 请输入有效的 QQ 号或群号，例如：#加白名单 123456"
             target_num = int(args[0])
             type_ = "group" if len(str(target_num)) >= 7 and "群" in cmd else "user"
+            from web.studio_context import studio_db
+            await studio_db.save_access_control({
+                "target_id": str(target_num),
+                "target_type": type_,
+                "list_type": "whitelist",
+                "remark": "主人指令添加",
+                "allow_chat": 1,
+                "allow_commands": 1,
+                "allow_proactive": 1,
+            })
             await permissions_repo.add_whitelist(type_, target_num, remark="主人指令添加")
-            return f"✅ 已将 {type_} {target_num} 添加至白名单！"
+            return f"✅ 已将 {type_} {target_num} 添加至白名单（无需重启，立即生效）！"
 
         if action in ("删白名单", "移除白名单", "del_white"):
             if not self.is_master(user_id):
@@ -230,6 +258,8 @@ class PermissionManager:
             if not args or not args[0].isdigit():
                 return "❌ 请输入有效的 QQ 号或群号，例如：#删白名单 123456"
             target_num = int(args[0])
+            from web.studio_context import studio_db
+            await studio_db.delete_access_control(str(target_num))
             await permissions_repo.remove_whitelist(target_num)
             return f"✅ 已将 {target_num} 从白名单中移除！"
 
@@ -239,6 +269,16 @@ class PermissionManager:
             if not args or not args[0].isdigit():
                 return "❌ 请输入要拉黑的 QQ 号，例如：#拉黑 123456"
             target_num = int(args[0])
+            from web.studio_context import studio_db
+            await studio_db.save_access_control({
+                "target_id": str(target_num),
+                "target_type": "user",
+                "list_type": "blacklist",
+                "remark": "主人指令拉黑",
+                "allow_chat": 0,
+                "allow_commands": 0,
+                "allow_proactive": 0,
+            })
             await permissions_repo.add_blacklist(target_num, group_id=0, remark="主人指令拉黑")
             return f"🚫 已将 QQ {target_num} 加入全局黑名单，对方发送的消息将被彻底忽略！"
 
@@ -248,6 +288,8 @@ class PermissionManager:
             if not args or not args[0].isdigit():
                 return "❌ 请输入要解黑的 QQ 号，例如：#解黑 123456"
             target_num = int(args[0])
+            from web.studio_context import studio_db
+            await studio_db.delete_access_control(str(target_num))
             await permissions_repo.remove_blacklist(target_num)
             return f"✅ 已将 QQ {target_num} 从黑名单中移除！"
 
