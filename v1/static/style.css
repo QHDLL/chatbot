@@ -49,7 +49,7 @@ body.studio-body {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  overflow-x: hidden;
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -246,15 +246,21 @@ body.studio-body {
   min-height: calc(100vh - 68px);
 }
 
-/* 侧边导航栏 */
+/* 侧边导航栏（固定定位，不随右侧内容滚动） */
 .studio-nav {
   width: 240px;
+  flex-shrink: 0;
   background: var(--bg-surface);
   border-right: 1px solid var(--border-color);
   padding: 16px 12px;
   display: flex;
   flex-direction: column;
   gap: 4px;
+  position: sticky;
+  top: 68px;
+  height: calc(100vh - 68px);
+  overflow-y: auto;
+  align-self: flex-start;
 }
 
 .nav-tab {
