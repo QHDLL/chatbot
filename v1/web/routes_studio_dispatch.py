@@ -56,15 +56,36 @@ async def get_bindings():
 
 @router.post("/bindings/save")
 async def save_binding(payload: Dict[str, Any] = Body(...)):
-    session_id = payload.get("session_id")
+    raw_session_id = str(payload.get("session_id") or "").strip()
+    session_type = str(payload.get("session_type") or "").strip().lower()
     character_id = payload.get("character_id")
     is_enabled = 1 if payload.get("is_enabled", True) else 0
-    custom_nickname = payload.get("custom_nickname", "")
-    if not session_id or not character_id:
+    custom_nickname = str(payload.get("custom_nickname") or "").strip()
+    if not raw_session_id or not character_id:
         raise HTTPException(status_code=400, detail="缺少 session_id 或 character_id")
-    await studio_db.save_binding(session_id, int(character_id), is_enabled, custom_nickname)
+
+    # 规范化 session_id 与 session_type：若用户只填了纯群号/QQ号，自动补全前缀以对齐 OneBot session_id
+    if raw_session_id.startswith("private_"):
+        session_type = "private"
+        session_id = raw_session_id
+    elif raw_session_id.startswith("group_"):
+        session_type = "group"
+        session_id = raw_session_id
+    else:
+        session_type = "private" if session_type == "private" else "group"
+        session_id = f"{session_type}_{raw_session_id}" if raw_session_id.isdigit() else raw_session_id
+
+    await studio_db.save_binding(
+        session_id=session_id,
+        session_type=session_type,
+        character_id=int(character_id),
+        is_enabled=is_enabled,
+        custom_nickname=custom_nickname,
+    )
     group_router.invalidate_cache()
-    return {"status": "success", "message": "群聊专属角色绑定已保存并生效"}
+    from engine.character_router import character_router
+    character_router.clear_cache()
+    return {"status": "success", "message": f"群聊专属角色绑定已保存并生效 ({session_id})"}
 
 
 @router.post("/bindings/delete")
@@ -76,6 +97,8 @@ async def delete_binding(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail="缺少 session_id 或 id")
     await studio_db.delete_binding(str(target))
     group_router.invalidate_cache()
+    from engine.character_router import character_router
+    character_router.clear_cache()
     return {"status": "success", "message": "已解除专属绑定"}
 
 
@@ -87,15 +110,25 @@ async def get_user_profiles(character_id: int = Query(...)):
 @router.post("/profiles/update")
 async def update_user_profile(payload: Dict[str, Any] = Body(...)):
     char_id = payload.get("character_id")
-    user_id = payload.get("user_id")
+    user_id = str(payload.get("user_id") or "").strip()
     if not char_id or not user_id:
         raise HTTPException(status_code=400, detail="缺少 character_id 或 user_id")
-    affinity = float(payload.get("affinity", payload.get("favorability", 50.0)))
-    tags = payload.get("tags", "")
-    if isinstance(tags, list):
-        tags = ",".join(tags)
-    notes = payload.get("permanent_notes", payload.get("permanent_facts", ""))
-    await studio_db.update_user_profile(int(char_id), user_id, affinity=affinity, tags=tags, notes=notes)
+    favorability = float(payload.get("affinity", payload.get("favorability", 50.0)))
+    raw_tags = payload.get("tags", [])
+    if isinstance(raw_tags, str):
+        tags = [t.strip() for t in raw_tags.replace("，", ",").split(",") if t.strip()]
+    elif isinstance(raw_tags, list):
+        tags = [str(t).strip() for t in raw_tags if str(t).strip()]
+    else:
+        tags = []
+    raw_facts = payload.get("permanent_notes", payload.get("permanent_facts", []))
+    if isinstance(raw_facts, str):
+        permanent_facts = [f.strip() for f in raw_facts.replace("\n", ",").split(",") if f.strip()]
+    elif isinstance(raw_facts, list):
+        permanent_facts = [str(f).strip() for f in raw_facts if str(f).strip()]
+    else:
+        permanent_facts = []
+    await studio_db.update_user_profile(int(char_id), user_id, favorability, tags, permanent_facts)
     return {"status": "success", "message": "用户档案与便签已更新"}
 
 
