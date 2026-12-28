@@ -1664,7 +1664,12 @@ class StudioDatabase:
         return res
 
     async def _seed_builtin_providers(self, db: aiosqlite.Connection):
-        """首次初始化默认内置服务商（如 DeepSeek/硅基流动/OpenAI/Kimi），并兼容同步旧 config.json 的 Key"""
+        """首次初始化默认预置服务商（仅首次执行，用户删除后重启不会复活），并兼容同步旧 config.json 的 Key"""
+        async with db.execute("SELECT value FROM global_settings WHERE key = 'llm_providers_seeded'") as cur:
+            seeded_row = await cur.fetchone()
+        if seeded_row and seeded_row[0] == "1":
+            return
+
         now = datetime.now(timezone.utc).isoformat()
         for item in BUILTIN_LLM_PROVIDERS:
             await db.execute(
@@ -1703,6 +1708,9 @@ class StudioDatabase:
                     await db.execute("UPDATE llm_providers SET is_active = 1 WHERE id = 'deepseek'")
             except Exception:
                 await db.execute("UPDATE llm_providers SET is_active = 1 WHERE id = 'deepseek'")
+        await db.execute(
+            "INSERT OR REPLACE INTO global_settings (key, value) VALUES ('llm_providers_seeded', '1')"
+        )
         await db.commit()
 
     async def get_llm_providers(self, include_secret: bool = False) -> List[Dict[str, Any]]:
@@ -1815,12 +1823,10 @@ class StudioDatabase:
         pid = str(provider_id or "").strip()
         async with aiosqlite.connect(self.db_path) as db:
             db.row_factory = aiosqlite.Row
-            async with db.execute("SELECT is_builtin, is_active FROM llm_providers WHERE id = ?", (pid,)) as cur:
+            async with db.execute("SELECT is_active FROM llm_providers WHERE id = ?", (pid,)) as cur:
                 row = await cur.fetchone()
             if not row:
                 return False
-            if row["is_builtin"]:
-                raise ValueError("内置模型提供商不可删除")
 
             was_active = bool(row["is_active"])
             await db.execute("DELETE FROM llm_providers WHERE id = ?", (pid,))

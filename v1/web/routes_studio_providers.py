@@ -95,7 +95,7 @@ async def delete_provider(payload: Dict[str, Any] = Body(...)):
     active = await studio_db.get_active_llm_provider(include_secret=True)
     if active:
         _sync_active_to_config(active)
-    return {"status": "ok", "message": "已删除自定义服务商"}
+    return {"status": "ok", "message": "已删除模型服务商"}
 
 
 @router.post("/providers/activate")

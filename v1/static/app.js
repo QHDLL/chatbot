@@ -3786,9 +3786,7 @@ function renderProviderList() {
       const useBtn = isCharActive
         ? ""
         : `<button type="button" class="provider-btn-use" onclick="window.activateProvider('${escapeHtml(p.id)}')">⚡ 切换使用</button>`;
-      const delBtn = p.is_builtin
-        ? ""
-        : `<button type="button" class="provider-btn-del" onclick="window.deleteProvider('${escapeHtml(p.id)}')">删除</button>`;
+      const delBtn = `<button type="button" class="provider-btn-del" onclick="window.deleteProvider('${escapeHtml(p.id)}')">删除</button>`;
 
       // 折叠态多模型快速热切换胶囊栏（支持多个模型共存并一键切换）
       const pModels = Array.isArray(p.models) ? p.models : [];
@@ -4093,7 +4091,7 @@ window.activateProvider = async (pid, explicitModel = "") => {
 
 window.deleteProvider = async (pid) => {
   const p = state.providers.find((x) => x.id === pid);
-  if (!confirm(`确定删除自定义服务商【${p?.name || pid}】吗？`)) return;
+  if (!confirm(`确定删除模型服务商【${p?.name || pid}】吗？`)) return;
   try {
     const res = await api.post("api/studio/providers/delete", { id: pid });
     if (res?.detail) {
@@ -4101,6 +4099,11 @@ window.deleteProvider = async (pid) => {
       return;
     }
     if (state.editingProviderId === pid) state.editingProviderId = null;
+    if (state.activeChar?.llm_provider_id === pid) {
+      state.activeChar.llm_provider_id = "global";
+      const pidEl = document.getElementById("input-char-provider-id");
+      if (pidEl) pidEl.value = "global";
+    }
     delete state.providerDrafts[pid];
     showToast(res?.message || "已删除服务商");
     await loadProviders();
