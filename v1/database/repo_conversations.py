@@ -125,21 +125,35 @@ class ConversationsRepository:
     # ── 零 Token 关键词秒回 ──────────────────────────────────
 
     async def match_keyword(self, text: str) -> Optional[str]:
-        """匹配关键词规则，命中则返回快速回复，不消耗 Token"""
+        """匹配关键词规则，命中则返回快速回复，不消耗 Token（优先读取面板写入的 quick_keywords 表，并兼容旧 keywords 表）"""
         if not text:
             return None
         text_clean = text.strip()
+        if not text_clean:
+            return None
+
+        import re, random
+
         async with get_connection() as conn:
-            cursor = await conn.execute("SELECT keyword, match_mode, responses FROM keywords WHERE enabled = 1")
-            rules = await cursor.fetchall()
-            import re, random
+            rules = []
+            for table in ("quick_keywords", "keywords"):
+                try:
+                    cursor = await conn.execute(
+                        f"SELECT keyword, match_mode, responses FROM {table} WHERE enabled = 1 ORDER BY id DESC"
+                    )
+                    rules.extend(await cursor.fetchall())
+                except Exception:
+                    continue
+
             for r in rules:
-                kw = r["keyword"]
-                mode = r["match_mode"]
+                kw = (r["keyword"] or "").strip()
+                if not kw:
+                    continue
+                mode = (r["match_mode"] or "exact").strip().lower()
                 matched = False
                 if mode == "exact" and text_clean == kw:
                     matched = True
-                elif mode == "fuzzy" and kw in text_clean:
+                elif mode == "fuzzy" and kw.lower() in text_clean.lower():
                     matched = True
                 elif mode == "regex":
                     try:
@@ -149,7 +163,10 @@ class ConversationsRepository:
                         pass
                 if matched:
                     resps_raw = r["responses"]
-                    resps = json.loads(resps_raw) if isinstance(resps_raw, str) else resps_raw
+                    try:
+                        resps = json.loads(resps_raw) if isinstance(resps_raw, str) else resps_raw
+                    except Exception:
+                        resps = [resps_raw] if resps_raw else []
                     if resps:
                         return random.choice(resps)
         return None
