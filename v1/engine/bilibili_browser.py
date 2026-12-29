@@ -87,29 +87,53 @@ class BilibiliBrowserPoster:
         page,
         message: str,
         root: int = 0,
+        parent: int = 0,
         at_name: str = "",
+        at_name_to_mid: Optional[Dict[str, int]] = None,
     ) -> Optional[Dict[str, Any]]:
         """直接操作 B 站真实 <bili-comments> Shadow DOM 评论框输入并点击“发布”，拦截真实 /x/v2/reply/add 响应"""
+        route_installed = False
         try:
-            # 向下滚动触发 <bili-comments> 懒加载
-            await page.evaluate("window.scrollTo(0, 900)")
+            # 1. 精准滚动到 #commentapp 评论区容器，确保 <bili-comments> 触发 IntersectionObserver 懒加载
+            await page.wait_for_timeout(1500)
+            await page.evaluate(
+                """() => {
+                    const el = document.querySelector('#commentapp, bili-comments, .comment-container');
+                    if (el) {
+                        el.scrollIntoView({ behavior: 'instant', block: 'center' });
+                    } else {
+                        window.scrollTo(0, 1400);
+                    }
+                }"""
+            )
             try:
                 await page.locator("bili-comment-rich-textarea .brt-editor").first.wait_for(
-                    state="visible", timeout=10000
+                    state="visible", timeout=12000
                 )
             except Exception:
-                await page.wait_for_timeout(3000)
+                await page.evaluate("window.scrollBy(0, 700)")
+                await page.locator("bili-comment-rich-textarea .brt-editor").first.wait_for(
+                    state="visible", timeout=8000
+                )
 
-            # 若为楼层回复，在 <bili-comment-renderer> 中查找 __data.rpid_str 匹配的评论并点击其 #reply button
-            if int(root or 0) > 0:
-                await page.wait_for_timeout(1200)
+            # 2. 若为回复某条评论/楼中楼：
+            #    - 若 parent > 0 且 parent != root，优先定位楼中楼 <BILI-COMMENT-REPLY-RENDERER> 中的 parent 评论！
+            #    - 若回复一级评论（parent == root 或 parent == 0），定位 <BILI-COMMENT-RENDERER> 中的 root 评论！
+            target_rpid = int(parent or 0) if int(parent or 0) > 0 else int(root or 0)
+            is_sub_reply = int(parent or 0) > 0 and int(root or 0) > 0 and int(parent) != int(root)
+
+            if target_rpid > 0:
+                await page.wait_for_timeout(1500)
                 clicked = await page.evaluate(
-                    """(targetRpid) => {
-                        const renderers = [];
+                    """({ targetRpid, rootRpid, isSubReply }) => {
+                        const subRenderers = [];
+                        const rootRenderers = [];
                         function walk(node) {
                             if (!node) return;
-                            if (node.tagName === 'BILI-COMMENT-RENDERER') {
-                                renderers.push(node);
+                            if (node.tagName === 'BILI-COMMENT-REPLY-RENDERER') {
+                                subRenderers.push(node);
+                            } else if (node.tagName === 'BILI-COMMENT-RENDERER') {
+                                rootRenderers.push(node);
                             }
                             if (node.shadowRoot) walk(node.shadowRoot);
                             if (node.children) {
@@ -118,77 +142,108 @@ class BilibiliBrowserPoster:
                         }
                         walk(document.body);
 
-                        // 1. 优先精确匹配 __data.rpid_str
-                        let target = renderers.find((r) => {
+                        const matchById = (list, idStr) => list.find((r) => {
                             const rid = r.__data?.rpid_str || r.__data?.rpid || '';
-                            return String(rid) === String(targetRpid);
+                            return String(rid) === String(idStr);
                         });
-                        // 2. 兜底：#reply{root} 锚点加载的第一条评论即目标评论
-                        if (!target && renderers.length > 0) {
-                            target = renderers[0];
+
+                        let target = null;
+                        if (isSubReply) {
+                            // 优先在楼中楼里精确匹配对方的二级评论 parent_rpid
+                            target = matchById(subRenderers, targetRpid);
                         }
-                        if (!target) return false;
+                        if (!target) {
+                            // 其次在一级评论里精确匹配
+                            target = matchById(rootRenderers, targetRpid) || matchById(rootRenderers, rootRpid);
+                        }
+                        if (!target && !isSubReply && rootRenderers.length > 0) {
+                            target = rootRenderers[0];
+                        }
+                        if (!target) return { ok: false, reason: 'not_found', subCount: subRenderers.length, rootCount: rootRenderers.length };
 
                         const ab = target.shadowRoot?.querySelector('bili-comment-action-buttons-renderer');
                         const replyBtn = ab?.shadowRoot?.querySelector('#reply button');
                         if (replyBtn) {
+                            replyBtn.scrollIntoView({ behavior: 'instant', block: 'center' });
                             replyBtn.click();
-                            return true;
+                            return { ok: true, tag: target.tagName, rpid: String(target.__data?.rpid_str || '') };
                         }
-                        return false;
+                        return { ok: false, reason: 'no_reply_btn' };
                     }""",
-                    str(root),
+                    {
+                        "targetRpid": str(target_rpid),
+                        "rootRpid": str(root or 0),
+                        "isSubReply": is_sub_reply,
+                    },
                 )
-                if not clicked:
-                    logger.warning(f"[BilibiliBrowser] 未在页面找到目标评论 root={root} 的回复按钮")
+                if not clicked or not clicked.get("ok"):
+                    logger.warning(f"[BilibiliBrowser] 未在页面找到目标回复按钮 (root={root}, parent={parent}): {clicked}")
                     return None
+                logger.info(f"[BilibiliBrowser] 已定位并点击回复按钮: {clicked}")
                 await page.wait_for_timeout(900)
 
-            # 定位当前激活的评论输入框（主评论框为第 1 个，展开楼层回复框后楼层框为最后一个）
+            # 3. 定位当前可见的评论输入框（一级评论用第一个可见框；展开楼层回复后用最后一个可见框）
             editors = page.locator("bili-comment-rich-textarea .brt-editor")
             ed_count = await editors.count()
             if ed_count == 0:
                 logger.warning("[BilibiliBrowser] 未找到 .brt-editor 评论输入框")
                 return None
 
-            target_editor = editors.last if int(root or 0) > 0 else editors.first
+            visible_editors = []
+            for i in range(ed_count):
+                cand = editors.nth(i)
+                try:
+                    if await cand.is_visible():
+                        visible_editors.append(cand)
+                except Exception:
+                    pass
+            if not visible_editors:
+                logger.warning("[BilibiliBrowser] 评论输入框均不可见")
+                return None
+
+            target_editor = visible_editors[-1] if int(root or 0) > 0 else visible_editors[0]
             await target_editor.scroll_into_view_if_needed(timeout=4000)
             await target_editor.click(timeout=5000)
             await page.wait_for_timeout(300)
 
-            # 如果需要 @ 主人且是一级评论，先输入 @昵称 触发官方 @ 补全弹窗
-            clean_body = message
-            if at_name and int(root or 0) == 0:
-                prefix = f"@{at_name}"
-                rest = message[len(prefix):].lstrip() if message.startswith(prefix) else message
-                await page.keyboard.type(f"@{at_name}", delay=50)
-                await page.wait_for_timeout(1200)
-                # 尝试点击官方 @ 补全弹窗中的第一项
-                mention_item = page.locator("bili-comment-at-popover .at-item, .at-popover-item, bili-mention-popover li").first
-                if await mention_item.count() > 0:
-                    try:
-                        await mention_item.click(timeout=1500)
-                        await page.wait_for_timeout(250)
-                        clean_body = rest
-                    except Exception:
-                        await page.keyboard.type(" ", delay=30)
-                        clean_body = rest
-                else:
-                    await page.keyboard.type(" ", delay=30)
-                    clean_body = rest
+            # 4. 逐字输入完整评论内容（若需 @ 主人，同时挂路由拦截确保原生 UI 请求里一定携带 at_name_to_mid）
+            if at_name_to_mid and int(root or 0) == 0:
+                at_json = json.dumps(at_name_to_mid, ensure_ascii=False, separators=(",", ":"))
 
-            await page.keyboard.type(clean_body, delay=25)
+                async def _ensure_at_param(route):
+                    req = route.request
+                    if req.method == "POST":
+                        post_data = req.post_data or ""
+                        if "at_name_to_mid" not in post_data:
+                            sep = "&" if post_data else ""
+                            import urllib.parse
+                            post_data = f"{post_data}{sep}at_name_to_mid={urllib.parse.quote(at_json)}"
+                        await route.continue_(post_data=post_data)
+                    else:
+                        await route.continue_()
+
+                await page.route("**/x/v2/reply/add**", _ensure_at_param)
+                route_installed = True
+
+            await page.keyboard.type(message, delay=24)
             await page.wait_for_timeout(500)
 
-            # 定位对应的“发布”按钮并拦截真实 /x/v2/reply/add 响应
+            # 5. 找到真正可见的“发布”按钮并点击，捕获真实 /x/v2/reply/add 响应
             pub_btns = page.locator("bili-comment-box #pub button")
-            if await pub_btns.count() == 0:
-                pub_btns = page.locator("button:has-text('发布')")
-            if await pub_btns.count() == 0:
-                logger.warning("[BilibiliBrowser] 未找到发布按钮")
+            pub_count = await pub_btns.count()
+            visible_pubs = []
+            for i in range(pub_count):
+                b = pub_btns.nth(i)
+                try:
+                    if await b.is_visible():
+                        visible_pubs.append(b)
+                except Exception:
+                    pass
+            if not visible_pubs:
+                logger.warning("[BilibiliBrowser] 未找到可见的发布按钮")
                 return None
 
-            target_pub = pub_btns.last if int(root or 0) > 0 else pub_btns.first
+            target_pub = visible_pubs[-1] if int(root or 0) > 0 else visible_pubs[0]
             async with page.expect_response(
                 lambda r: "/x/v2/reply/add" in r.url and r.request.method == "POST",
                 timeout=15000,
@@ -204,6 +259,12 @@ class BilibiliBrowserPoster:
         except Exception as exc:
             logger.warning(f"[BilibiliBrowser] 页面 UI 点击发布未命中，转用页面原生 fetch: {exc}")
             return None
+        finally:
+            if route_installed:
+                try:
+                    await page.unroute("**/x/v2/reply/add**")
+                except Exception:
+                    pass
 
     async def post_comment(
         self,
@@ -231,7 +292,8 @@ class BilibiliBrowserPoster:
             if bvid and bvid.strip()
             else f"https://www.bilibili.com/video/av{int(aid)}/"
         )
-        video_url = f"{base_url}#reply{int(root)}" if int(root or 0) > 0 else base_url
+        anchor_rpid = int(parent or 0) if int(parent or 0) > 0 else int(root or 0)
+        video_url = f"{base_url}#reply{anchor_rpid}" if anchor_rpid > 0 else base_url
 
         pw_cookies = []
         for k, v in cookies.items():
@@ -284,7 +346,12 @@ class BilibiliBrowserPoster:
 
                     # 1. 优先尝试真实 UI 模拟输入 + 点击发布
                     ui_res = await self._try_ui_reply(
-                        page, message=form_fields["message"], root=root, at_name=at_name
+                        page,
+                        message=form_fields["message"],
+                        root=root,
+                        parent=parent,
+                        at_name=at_name,
+                        at_name_to_mid=at_name_to_mid,
                     )
                     if ui_res and isinstance(ui_res.get("json"), dict):
                         await page.wait_for_timeout(800)

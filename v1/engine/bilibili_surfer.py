@@ -277,7 +277,8 @@ class BilibiliSurfer:
             m_self = char.get("master_self_names") or char.get("self_names") or ["我"]
             m_user = char.get("master_user_names") or ["你"]
             m_sliders = char.get("master_sliders") or char.get("sliders") or {}
-            self_name = m_self[0] if isinstance(m_self, list) and m_self else "我"
+            self_name = m_self[0] if isinstance(m_self, list) and m_self else str(m_self)
+            primary_user_name = m_user[0] if isinstance(m_user, list) and m_user else str(m_user)
             user_names_str = "、".join(m_user) if isinstance(m_user, list) else str(m_user)
             tsun = m_sliders.get("tsundere", 25)
             lively = m_sliders.get("lively", 85)
@@ -286,7 +287,8 @@ class BilibiliSurfer:
             slider_line = f"傲娇度 {tsun}% · 活泼度 {lively}% · 毒舌度 {sharp}% · 生活依恋感 {life}%"
             bond_block = (
                 (f"【面对绑定大号（核心羁绊对象）的专属设定】\n{master_bio}\n" if master_bio else "")
-                + f"- 第一人称自称：{self_name}；称呼对方参考：{user_names_str}（若上述专属设定中有明确称谓规范或禁称，以专属设定为最高优先级）\n"
+                + f"- 第一人称自称：{self_name}\n"
+                + f"- 【最高优先级称呼】：你在面板中对对方的专属称呼已设定为「{primary_user_name}」（可用爱称：{user_names_str}），评论或回复对方时**必须优先称呼为「{primary_user_name}」**，不要擅自用其他旧称呼覆盖！\n"
                 + f"- 性格倾斜：{slider_line}"
             )
         else:
@@ -749,6 +751,20 @@ class BilibiliSurfer:
                         "mood_delta": applied_mood,
                     },
                 )
+                # 高分感兴趣视频沉淀为轻度双擎记忆切片（半衰期自然衰减，既不会淹没核心记忆，又能被跨天检索与在记忆面板查看）
+                if score >= min_score and config.master_qq:
+                    try:
+                        mem_ev = f"在B站刷到了视频《{detail.get('title') or item.get('title')}》：{persona_summary or reaction}"
+                        await self.memory_engine.store_new_memory(
+                            character_id=cid,
+                            user_id=str(config.master_qq),
+                            event=mem_ev[:180],
+                            subjective_feeling=reaction[:120],
+                            importance=0.85,
+                            is_permanent=False,
+                        )
+                    except Exception as mem_exc:
+                        logger.debug(f"[BilibiliSurfer] 高分视频沉淀记忆跳过: {mem_exc}")
                 browsed_results.append({
                     "bvid": detail.get("bvid"),
                     "title": detail.get("title"),

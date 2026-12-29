@@ -249,6 +249,47 @@ class PromptBuilder:
                         profile_lines.append(f"- 永久事实备忘：{notes}")
                     if len(profile_lines) > 1 or affinity != 50.0:
                         sections.append("# 对该用户的专属认知档案\n" + "\n".join(profile_lines))
+
+                # 5.3 B 站近期刷站见闻与今日拟人化停刷心境（让真实 QQ 聊天也能记得刚刷过的视频）
+                bili_cfg = await studio_db.get_bilibili_config(char_id, include_secret=False)
+                if bool(bili_cfg.get("inject_to_prompt", 1)):
+                    bili_lines = []
+                    bili_usage = await studio_db.get_bilibili_daily_usage(char_id)
+                    if int(bili_usage.get("quota_exhausted") or 0) == 1:
+                        from engine.bilibili_surfer import get_quota_persona_hint
+                        reason_hint = get_quota_persona_hint(bili_cfg)
+                        bili_lines.append(
+                            f"- 【今日小插曲】：{reason_hint}。你心里还惦记着这事，聊起来可顺嘴向对方撒娇抱怨或求通融，"
+                            f"但绝不可提及“Token”“额度”“API”等任何出戏词汇！"
+                        )
+                    highlights = await studio_db.get_recent_bilibili_highlights(char_id, hours=24, limit=3)
+                    for h in highlights:
+                        tag = "对方专门@你看的B站视频" if h.get("source_type") == "master_at" else "你刚在B站刷到的视频"
+                        title = str(h.get("title") or "").strip()
+                        summary = str(h.get("summary") or "").strip()
+                        react = str(h.get("reaction") or "").strip()
+                        if title:
+                            note = summary if (summary and summary != react) else ""
+                            detail_text = f"{note}（心声：{react}）" if (note and react) else (note or react)
+                            bili_lines.append(f"- {tag}《{title}》：{detail_text}")
+                    if bili_lines:
+                        sections.append(
+                            "# 【📺 你最近的 B 站冲浪记忆与见闻】\n"
+                            "（以下是你近期刷B站的真实经历，聊到相关话题或被问起最近在看什么时可直接自然提起）：\n"
+                            + "\n".join(bili_lines)
+                        )
+
+                # 5.4 双擎认知记忆片段（含主人 B 站 @ 互动与高分刷站记忆）
+                episodes = await studio_db.get_memory_episodes(char_id, str(user_id))
+                if episodes:
+                    ep_lines = []
+                    for ep in episodes[:4]:
+                        ev = str(ep.get("summary") or ep.get("event") or "").strip()
+                        th = str(ep.get("inner_thought") or ep.get("subjective_feeling") or "").strip()
+                        if ev:
+                            ep_lines.append(f"- {ev}" + (f"（当时心想：{th}）" if th else ""))
+                    if ep_lines:
+                        sections.append("# 与对方的近期深层记忆切片\n" + "\n".join(ep_lines))
             except Exception as exc:
                 logger.warning(f"Failed to load studio corrections/user_profile: {exc}")
 

@@ -2560,12 +2560,14 @@ class StudioDatabase:
             return cur.rowcount
 
     async def count_today_bilibili_comments(self, char_id: int) -> int:
+        """统计今日自主刷视频（source_type='surf'）真实发表的评论数（不含楼中楼回复）"""
         cid = int(char_id)
         today_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         async with aiosqlite.connect(self.db_path) as db:
             async with db.execute(
                 """SELECT COUNT(*) FROM bilibili_logs
                 WHERE character_id = ?
+                  AND source_type = 'surf'
                   AND comment_status = 'posted'
                   AND created_at LIKE ?""",
                 (cid, f"{today_prefix}%"),
@@ -2574,11 +2576,14 @@ class StudioDatabase:
                 return int(row[0]) if row else 0
 
     async def get_last_bilibili_comment_time(self, char_id: int) -> Optional[str]:
+        """获取最近一次自主刷视频（source_type='surf'）真实发表评论的时间（楼中楼回复不计入冷却）"""
         cid = int(char_id)
         async with aiosqlite.connect(self.db_path) as db:
             async with db.execute(
                 """SELECT created_at FROM bilibili_logs
-                WHERE character_id = ? AND comment_status = 'posted'
+                WHERE character_id = ?
+                  AND source_type = 'surf'
+                  AND comment_status = 'posted'
                 ORDER BY id DESC LIMIT 1""",
                 (cid,),
             ) as cur:
