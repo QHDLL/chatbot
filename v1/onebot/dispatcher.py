@@ -110,7 +110,7 @@ class EventDispatcher:
                     if cmd_reply:
                         await onebot_client.send_private_msg(event.user_id, cmd_reply)
                     return
-            logger.info(f"[拦截] 拒绝访问 [{reason}]: 用户 {event.user_id}, 群 {event.group_id}")
+            logger.debug(f"[拦截] 拒绝访问 [{reason}]: 用户 {event.user_id}, 群 {event.group_id}")
             return
 
         # ── 防御 4：快捷指令前置截断（支持 #, ＃, /, 帮助 等快捷指令） ──
