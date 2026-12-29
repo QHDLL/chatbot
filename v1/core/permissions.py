@@ -47,18 +47,15 @@ class PermissionManager:
                     await studio_db.is_group_whitelisted(group_str)
                     or await studio_db.is_group_whitelisted(f"group_{group_str}")
                 )
-                in_legacy_group = await permissions_repo.is_whitelisted("group", group_id)
-                if not (in_studio_group or in_legacy_group):
+                if not in_studio_group:
                     return False, "group_not_in_whitelist"
 
         # 2. 主人特权放行（私聊始终放行；群聊在满足上述群黑名单与群白名单校验后放行）
         if self.is_master(user_id):
             return True, "master"
 
-        # 3. 用户黑名单校验（新旧表双查）
+        # 3. 用户黑名单校验（以面板 access_control 为唯一权威来源）
         if await studio_db.is_blacklisted(user_str):
-            return False, "blacklisted"
-        if await permissions_repo.is_blacklisted(user_id, group_id or 0):
             return False, "blacklisted"
 
         # 4. 群聊已通过上方校验，直接放行；私聊校验用户白名单
@@ -66,15 +63,14 @@ class PermissionManager:
             is_group_strict = await studio_db.get_group_whitelist_mode()
             return True, "group_whitelisted" if is_group_strict else "group_open_mode"
         else:
-            # 私聊：检查用户是否在 studio_db.access_control 白名单或旧 whitelist 表中
+            # 私聊：检查用户是否在 studio_db.access_control 白名单中
             user_access = await studio_db.get_user_access(user_str)
             in_studio_user = bool(
                 user_access
                 and user_access.get("list_type") == "whitelist"
                 and user_access.get("allow_chat", 1)
             )
-            in_legacy_user = await permissions_repo.is_whitelisted("user", user_id)
-            if not (in_studio_user or in_legacy_user):
+            if not in_studio_user:
                 return False, "user_not_in_whitelist"
             return True, "user_whitelisted"
 
@@ -88,18 +84,18 @@ class PermissionManager:
             return None
 
         is_explicit_cmd = False
-        # 支持英文 #、中文全角 ＃ 以及 / 前缀
+        # 支持英文 #、中文全角 ＃ 以及 / 前缀；无前缀词（帮助/菜单等）仅在私聊触发，避免群聊误插嘴
         if cmd.startswith("#") or cmd.startswith("＃") or cmd.startswith("/"):
             is_explicit_cmd = True
             body = cmd[1:].strip()
-        elif cmd in ("帮助", "help", "菜单", "指令", "秘籍", "menu", "状态", "status"):
+        elif not group_id and cmd in ("帮助", "help", "菜单", "指令", "秘籍", "menu", "状态", "status"):
             is_explicit_cmd = True
             body = cmd
         else:
             return None
 
         if not body:
-            return "📖 发送 #帮助 可查看所有快捷指令秘籍。"
+            return None if group_id else "📖 发送 #帮助 可查看所有快捷指令秘籍。"
 
         parts = body.split(maxsplit=2)
         action = parts[0].lower()
@@ -303,8 +299,8 @@ class PermissionManager:
             await permissions_repo.remove_blacklist(target_num)
             return f"✅ 已将 QQ {target_num} 从黑名单中移除！"
 
-        # ── 10. 若是以显式前缀开头但无法识别的指令，给出友好提醒 ──
-        if is_explicit_cmd:
+        # ── 10. 仅在私聊中对无法识别的显式指令给出提示；群聊静默忽略，避免误抢其他机器人指令（如 /wordle.guess） ──
+        if is_explicit_cmd and not group_id:
             return f"❓ 未知指令: '{action}'。\n发送 #帮助 可查看所有可用快捷指令秘籍。"
 
         return None
