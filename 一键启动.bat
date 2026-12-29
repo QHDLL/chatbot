@@ -52,9 +52,18 @@ if errorlevel 1 (
 
 echo [信息] 正在启动 chatbot...
 cd /d "%ROOT_DIR%\v1"
+set "CHATBOT_WRAPPER=1"
+:run_server
 %PY_CMD% "%ROOT_DIR%\v1\main.py"
-if errorlevel 1 pause
-exit /b %errorlevel%
+set "EXIT_CODE=%errorlevel%"
+if "%EXIT_CODE%"=="75" (
+    echo.
+    echo [信息] 收到面板重启指令，正在重新启动服务...
+    timeout /t 1 /nobreak >nul
+    goto :run_server
+)
+if not "%EXIT_CODE%"=="0" pause
+exit /b %EXIT_CODE%
 
 :find_python
 if defined PYTHON_EXE (

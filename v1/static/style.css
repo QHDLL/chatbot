@@ -223,6 +223,36 @@ body.studio-body {
   transform: translateY(-1px);
 }
 
+.btn-restart-header {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(239, 68, 68, 0.22));
+  color: #fde68a;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  box-shadow: 0 2px 8px rgba(245, 158, 11, 0.18);
+  white-space: nowrap;
+}
+
+.btn-restart-header:hover:not(:disabled) {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.35), rgba(239, 68, 68, 0.35));
+  border-color: rgba(251, 191, 36, 0.75);
+  color: #fff;
+  transform: translateY(-1px);
+}
+
+.btn-restart-header:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+.btn-restart-header.restarting .icon {
+  display: inline-block;
+  animation: spinRestart 0.9s linear infinite;
+}
+
+@keyframes spinRestart {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
 .btn-success {
   background: linear-gradient(135deg, #059669, #10b981);
   color: #fff;

@@ -1455,17 +1455,9 @@ function setupEventListeners() {
       if (res.status === "success") {
         state.activeChar = { ...state.activeChar, ...payload };
         if (autoRestart) {
-          showToast(`已成功保存【${state.activeChar.name || '当前角色'}】设置，正在自动重启服务...`);
-          try {
-            const rRes = await api.post("api/studio/service/restart");
-            if (rRes.status === "success") {
-              showToast(`服务已热重启完成，【${state.activeChar.name}】新规则立即生效！`);
-            } else {
-              showToast(rRes.message || "服务重启失败", "error");
-            }
-          } catch (e) {
-            showToast("已保存，重启请求已执行", "success");
-          }
+          showToast(`已成功保存【${state.activeChar.name || '当前角色'}】设置，正在重启服务...`, "info");
+          await triggerRealServiceRestart(document.getElementById("btn-header-restart"));
+          return;
         } else {
           showToast(`已成功保存【${state.activeChar.name || '当前角色'}】的独立触发与连发配置！`);
         }
@@ -1509,21 +1501,73 @@ function setupEventListeners() {
     };
   }
 
+  async function triggerRealServiceRestart(triggerBtn = null) {
+    if (window.__isRestartingService) return;
+    window.__isRestartingService = true;
+
+    const headerBtn = document.getElementById("btn-header-restart");
+    const targetBtn = triggerBtn || headerBtn;
+    const origHtml = targetBtn ? targetBtn.innerHTML : "";
+    if (targetBtn) {
+      targetBtn.disabled = true;
+      targetBtn.classList.add("restarting");
+      targetBtn.innerHTML = `<span class="icon">🔄</span> 重启中...`;
+    }
+
+    let oldPid = null;
+    try {
+      showToast("正在重启后端服务进程，请稍候数秒...", "info");
+      const res = await api.post("api/studio/service/restart");
+      if (res && res.status === "success") {
+        oldPid = res.old_pid || null;
+      } else {
+        throw new Error((res && res.message) || "重启请求被拒绝");
+      }
+    } catch (e) {
+      // 若服务端在返回响应前已开始退出，也继续进入轮询等待重连
+      console.warn("Restart request error (may already be restarting):", e);
+    }
+
+    // 轮询等待新进程启动就绪（通过 PID 变更或断连后恢复确认是真重启）
+    let sawDisconnect = false;
+    const maxAttempts = 30;
+    for (let i = 0; i < maxAttempts; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      try {
+        const resp = await fetch(`/api/studio/napcat/status?_t=${Date.now()}`, { cache: "no-store" });
+        if (resp.ok) {
+          const data = await resp.json();
+          const newPid = data && data.pid ? data.pid : null;
+          if ((oldPid && newPid && newPid !== oldPid) || (sawDisconnect && data && data.status === "success")) {
+            showToast("✅ 后端服务已完成重启，正在刷新页面...", "success");
+            setTimeout(() => window.location.reload(), 600);
+            return;
+          }
+        } else {
+          sawDisconnect = true;
+        }
+      } catch (_) {
+        sawDisconnect = true;
+      }
+    }
+
+    window.__isRestartingService = false;
+    if (targetBtn) {
+      targetBtn.disabled = false;
+      targetBtn.classList.remove("restarting");
+      targetBtn.innerHTML = origHtml;
+    }
+    showToast("重启等待超时，请检查后台终端窗口是否正常运行后手动刷新页面。", "error");
+  }
+
+  const btnHeaderRestart = document.getElementById("btn-header-restart");
+  if (btnHeaderRestart) {
+    btnHeaderRestart.onclick = () => triggerRealServiceRestart(btnHeaderRestart);
+  }
+
   const btnRestart = document.getElementById("btn-restart-service");
   if (btnRestart) {
-    btnRestart.onclick = async () => {
-      showToast("正在热重启 AstrBot 服务...", "info");
-      try {
-        const res = await api.post("api/studio/service/restart");
-        if (res.status === "success") {
-          showToast(res.message || "服务已热重启完毕！");
-        } else {
-          showToast(res.message || "服务重启失败", "error");
-        }
-      } catch (e) {
-        showToast("重启指令已发送，后台正在重启...", "info");
-      }
-    };
+    btnRestart.onclick = () => triggerRealServiceRestart(btnRestart);
   }
 
   // 保存情绪配置

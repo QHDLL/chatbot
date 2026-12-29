@@ -417,16 +417,89 @@ async def vision_test(payload: Dict[str, Any] = Body(...)):
 
 @router.post("/service/restart")
 async def service_restart():
+    """真正重启后端服务进程（先清缓存并立即返回响应，随后退出并拉起新进程）"""
+    import os
+    import sys
+    import subprocess
+    import threading
+    from pathlib import Path
+    from config import config as app_config
+
     group_router.invalidate_cache()
-    return {"status": "success", "message": "角色配置与服务已热重载生效！"}
+    try:
+        from engine.character_router import character_router
+        character_router.clear_cache()
+    except Exception:
+        pass
+
+    old_pid = os.getpid()
+    v1_dir = Path(__file__).resolve().parent.parent
+    main_py = v1_dir / "main.py"
+    port = int(app_config.get("web", "port") or 8080)
+    use_wrapper = os.environ.get("CHATBOT_WRAPPER") == "1"
+
+    def _trigger_restart():
+        import time
+        time.sleep(0.45)
+        if use_wrapper:
+            # 由 一键启动.bat 的循环监测退出码 75 并在原窗口原地重启
+            os._exit(75)
+
+        # 独立运行（非新版 一键启动.bat）时，拉起脱离守护脚本：等旧进程退出并释放端口后启动新进程
+        helper_code = (
+            "import os, socket, subprocess, sys, time\n"
+            "old_pid = int(sys.argv[1])\n"
+            "port = int(sys.argv[2])\n"
+            "py_exe = sys.argv[3]\n"
+            "main_py = sys.argv[4]\n"
+            "cwd = sys.argv[5]\n"
+            "deadline = time.time() + 10.0\n"
+            "while time.time() < deadline:\n"
+            "    try:\n"
+            "        import psutil\n"
+            "        if not psutil.pid_exists(old_pid):\n"
+            "            break\n"
+            "    except Exception:\n"
+            "        break\n"
+            "    time.sleep(0.2)\n"
+            "for _ in range(30):\n"
+            "    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n"
+            "    try:\n"
+            "        s.bind(('127.0.0.1', port))\n"
+            "        s.close()\n"
+            "        break\n"
+            "    except OSError:\n"
+            "        s.close()\n"
+            "        time.sleep(0.2)\n"
+            "flags = getattr(subprocess, 'CREATE_NEW_CONSOLE', 0)\n"
+            "subprocess.Popen([py_exe, main_py], cwd=cwd, creationflags=flags)\n"
+        )
+        detach_flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        subprocess.Popen(
+            [sys.executable, "-c", helper_code, str(old_pid), str(port), sys.executable, str(main_py), str(v1_dir)],
+            cwd=str(v1_dir),
+            creationflags=detach_flags,
+            close_fds=True,
+        )
+        os._exit(0)
+
+    threading.Thread(target=_trigger_restart, daemon=True).start()
+    return {
+        "status": "success",
+        "restarting": True,
+        "old_pid": old_pid,
+        "message": "正在重启后端服务，页面将在数秒后自动重连...",
+    }
 
 
 @router.get("/napcat/status")
 async def get_napcat_status():
+    import os
     from onebot import onebot_client
     from config import config
     return {
         "status": "success",
+        "pid": os.getpid(),
         "connected": bool(onebot_client.connected),
         "self_id": onebot_client.self_id,
         "ws_url": config.get("bot", "ws_url") or "ws://localhost:3001",
