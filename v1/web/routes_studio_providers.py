@@ -67,11 +67,18 @@ async def save_provider(payload: Dict[str, Any] = Body(...)):
 
     saved = await studio_db.save_llm_provider(payload)
 
-    # 若当前保存的正是激活服务商，立即热同步到全局配置
+    # 若当前保存的正是激活服务商，立即热同步到全局配置；同时清路由缓存让多模态等变更即刻生效
     if saved.get("is_active"):
         full_active = await studio_db.get_llm_provider(pid, include_secret=True)
         if full_active:
             _sync_active_to_config(full_active)
+    try:
+        from web.studio_context import group_router
+        from engine.character_router import character_router
+        group_router.invalidate_cache()
+        character_router.clear_cache()
+    except Exception:
+        pass
 
     return {
         "status": "ok",
@@ -134,8 +141,9 @@ async def bind_character_provider(payload: Dict[str, Any] = Body(...)):
     # 同步刷新路由缓存，保证下一条 QQ 消息立即生效
     try:
         from web.studio_context import group_router
-        if hasattr(group_router, "clear_cache"):
-            group_router.clear_cache()
+        from engine.character_router import character_router
+        group_router.invalidate_cache()
+        character_router.clear_cache()
     except Exception:
         pass
 

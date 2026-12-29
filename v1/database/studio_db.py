@@ -1738,14 +1738,16 @@ class StudioDatabase:
                 if isinstance(item, str):
                     mid = item.strip()
                     mname = mid
+                    is_multi = False
                 elif isinstance(item, dict):
                     mid = str(item.get("id") or item.get("model") or "").strip()
                     mname = str(item.get("name") or item.get("label") or mid).strip()
+                    is_multi = bool(item.get("is_multimodal", False))
                 else:
                     continue
                 if mid and mid not in seen:
                     seen.add(mid)
-                    result.append({"id": mid, "name": mname or mid})
+                    result.append({"id": mid, "name": mname or mid, "is_multimodal": is_multi})
         return result
 
     def _parse_provider_row(self, row: Any, include_secret: bool = False) -> Dict[str, Any]:
@@ -1832,7 +1834,7 @@ class StudioDatabase:
         if not default_model and models:
             default_model = models[0]["id"]
         elif default_model and all(m["id"] != default_model for m in models):
-            models.insert(0, {"id": default_model, "name": default_model})
+            models.insert(0, {"id": default_model, "name": default_model, "is_multimodal": False})
 
         now = datetime.now(timezone.utc).isoformat()
         incoming_key = data.get("api_key")
@@ -1887,6 +1889,20 @@ class StudioDatabase:
                         now,
                     ),
                 )
+            # 同步更新已绑定该服务商的角色的多模态标记（按模型目录中对应模型的 is_multimodal）
+            model_multi_map = {m["id"]: (1 if m.get("is_multimodal") else 0) for m in models}
+            async with db.execute(
+                "SELECT id, llm_model FROM characters WHERE llm_provider = 'cloud' AND llm_provider_id = ?",
+                (pid,),
+            ) as c_cur:
+                bound_chars = await c_cur.fetchall()
+            for bc in bound_chars:
+                bm = str(bc["llm_model"] or "").strip() or default_model
+                if bm in model_multi_map:
+                    await db.execute(
+                        "UPDATE characters SET llm_is_multimodal = ?, updated_at = ? WHERE id = ?",
+                        (model_multi_map[bm], now, bc["id"]),
+                    )
             await db.commit()
 
         saved = await self.get_llm_provider(pid, include_secret=False)
@@ -1955,6 +1971,8 @@ class StudioDatabase:
         if not provider:
             return None
         chosen_model = (model or "").strip() or provider.get("default_model") or "deepseek-chat"
+        model_meta = next((m for m in (provider.get("models") or []) if m.get("id") == chosen_model), None)
+        is_multimodal = 1 if (model_meta and model_meta.get("is_multimodal")) else 0
         now = datetime.now(timezone.utc).isoformat()
         async with aiosqlite.connect(self.db_path) as db:
             await db.execute(
@@ -1963,12 +1981,14 @@ class StudioDatabase:
                     llm_provider_id = ?,
                     llm_api_url = ?,
                     llm_model = ?,
+                    llm_is_multimodal = ?,
                     updated_at = ?
                 WHERE id = ?""",
                 (
                     provider["id"],
                     provider.get("base_url") or "",
                     chosen_model,
+                    is_multimodal,
                     now,
                     int(char_id),
                 ),

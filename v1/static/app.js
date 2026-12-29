@@ -3868,7 +3868,11 @@ function ensureProviderDraft(p) {
       protocol: p.protocol || "openai_chat",
       api_key: "",
       default_model: p.default_model || "",
-      models: (p.models || []).map((m) => ({ id: m.id, name: m.name || m.id })),
+      models: (p.models || []).map((m) => ({
+        id: m.id,
+        name: m.name || m.id,
+        is_multimodal: !!m.is_multimodal,
+      })),
       showCustomSettings: true,
       testResult: null,
     };
@@ -3915,8 +3919,8 @@ function renderProviderList() {
                 return `
                   <button type="button" class="provider-model-chip ${isThisModelActive ? "active" : ""}"
                     onclick="window.activateProvider('${escapeHtml(p.id)}', '${escapeHtml(m.id)}')"
-                    title="点击立即为当前角色热切换至 ${escapeHtml(p.name)} / ${escapeHtml(m.id)}">
-                    ${isThisModelActive ? "✓ " : ""}${escapeHtml(m.name || m.id)}
+                    title="点击立即为当前角色热切换至 ${escapeHtml(p.name)} / ${escapeHtml(m.id)}${m.is_multimodal ? "（支持多模态识图）" : ""}">
+                    ${isThisModelActive ? "✓ " : ""}${m.is_multimodal ? "👁 " : ""}${escapeHtml(m.name || m.id)}
                   </button>
                 `;
               })
@@ -3934,12 +3938,18 @@ function renderProviderList() {
         const modelsRows = (draft.models || [])
           .map((m, idx) => {
             const isDef = m.id === draft.default_model;
+            const isMulti = !!m.is_multimodal;
             return `
               <div class="provider-model-row">
                 <input type="text" class="studio-input" value="${escapeHtml(m.id)}" placeholder="模型 ID（如 DeepSeek-V4.1-Flash）"
                   oninput="window.updateDraftModel('${escapeHtml(p.id)}', ${idx}, 'id', this.value)">
                 <input type="text" class="studio-input" value="${escapeHtml(m.name || m.id)}" placeholder="显示名称"
                   oninput="window.updateDraftModel('${escapeHtml(p.id)}', ${idx}, 'name', this.value)">
+                <button type="button" class="provider-model-multi-btn ${isMulti ? "is-multimodal" : ""}"
+                  onclick="window.toggleDraftModelMultimodal('${escapeHtml(p.id)}', ${idx})"
+                  title="点击切换该模型是否支持多模态识图（图片/表情包理解）">
+                  ${isMulti ? "👁 多模态" : "👁 纯文本"}
+                </button>
                 <button type="button" class="provider-model-default-btn ${isDef ? "is-default" : ""}"
                   onclick="window.setDraftDefaultModel('${escapeHtml(p.id)}', ${idx})" title="设为首选默认模型">
                   ${isDef ? "★ 默认" : "☆ 设默认"}
@@ -4113,11 +4123,21 @@ window.setDraftDefaultModel = (pid, idx) => {
   }
 };
 
+window.toggleDraftModelMultimodal = (pid, idx) => {
+  const p = state.providers.find((x) => x.id === pid);
+  if (!p) return;
+  const draft = ensureProviderDraft(p);
+  if (draft.models[idx]) {
+    draft.models[idx].is_multimodal = !draft.models[idx].is_multimodal;
+    renderProviderList();
+  }
+};
+
 window.addDraftModel = (pid) => {
   const p = state.providers.find((x) => x.id === pid);
   if (!p) return;
   const draft = ensureProviderDraft(p);
-  draft.models.push({ id: "", name: "" });
+  draft.models.push({ id: "", name: "", is_multimodal: false });
   renderProviderList();
 };
 
@@ -4304,7 +4324,7 @@ function renderNewProviderModels() {
   const listEl = document.getElementById("new-provider-models-list");
   if (!listEl) return;
   if (!Array.isArray(state.newProviderModels) || state.newProviderModels.length === 0) {
-    state.newProviderModels = [{ id: "", name: "" }];
+    state.newProviderModels = [{ id: "", name: "", is_multimodal: false }];
   }
   listEl.innerHTML = state.newProviderModels
     .map(
@@ -4314,12 +4334,24 @@ function renderNewProviderModels() {
             oninput="window.updateNewProviderModel(${idx}, 'id', this.value)">
           <input type="text" class="studio-input" value="${escapeHtml(m.name)}" placeholder="显示名称（留空同 ID）"
             oninput="window.updateNewProviderModel(${idx}, 'name', this.value)">
+          <button type="button" class="provider-model-multi-btn ${m.is_multimodal ? "is-multimodal" : ""}"
+            onclick="window.toggleNewProviderModelMultimodal(${idx})"
+            title="点击切换该模型是否支持多模态识图（图片/表情包理解）">
+            ${m.is_multimodal ? "👁 多模态" : "👁 纯文本"}
+          </button>
           <button type="button" class="provider-btn-del" onclick="window.removeNewProviderModel(${idx})" title="删除此模型">🗑️</button>
         </div>
       `
     )
     .join("");
 }
+
+window.toggleNewProviderModelMultimodal = (idx) => {
+  if (state.newProviderModels[idx]) {
+    state.newProviderModels[idx].is_multimodal = !state.newProviderModels[idx].is_multimodal;
+    renderNewProviderModels();
+  }
+};
 
 window.updateNewProviderModel = (idx, key, val) => {
   if (state.newProviderModels[idx]) {
