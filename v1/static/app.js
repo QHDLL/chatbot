@@ -4777,6 +4777,18 @@ function formatMoodDelta(deltaObj) {
   return parts.length ? `💓 情绪变化：${parts.join(" / ")}` : "";
 }
 
+function formatBiliTime(isoStr) {
+  if (!isoStr) return "";
+  try {
+    const dt = new Date(isoStr);
+    if (Number.isNaN(dt.getTime())) return String(isoStr);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`;
+  } catch {
+    return String(isoStr);
+  }
+}
+
 async function loadBilibiliLists() {
   if (!state.activeCharId) return;
   const [logsRes, interRes] = await Promise.all([
@@ -4802,12 +4814,15 @@ async function loadBilibiliLists() {
         const badge = statusMap[it.comment_status] || it.comment_status;
         const srcTag = it.source_type === "master_at" ? "👑 主人@视频" : "📺 自主刷到";
         const moodStr = formatMoodDelta(it.mood_delta);
+        const timeStr = formatBiliTime(it.created_at);
+        const videoUrl = it.url || (it.bvid ? `https://www.bilibili.com/video/${it.bvid}` : (it.aid ? `https://www.bilibili.com/video/av${it.aid}` : ""));
         return `
           <div class="bili-item-card">
             <div class="bili-item-head">
               <div>
-                <a class="bili-item-title" href="${escapeHtml(it.url || "#")}" target="_blank" rel="noopener">${escapeHtml(it.title || it.bvid)}</a>
-                <div class="bili-item-meta">${srcTag} · UP: ${escapeHtml(it.author || "-")} · 兴趣分: <strong>${it.interest_score}/10</strong> · ${badge} ${moodStr ? "· " + escapeHtml(moodStr) : ""}</div>
+                <a class="bili-item-title" href="${escapeHtml(videoUrl || "#")}" target="_blank" rel="noopener">${escapeHtml(it.title || it.bvid)}</a>
+                <div class="bili-item-meta">${srcTag} · 🕒 ${escapeHtml(timeStr || "-")} · UP: ${escapeHtml(it.author || "-")} · 兴趣分: <strong>${it.interest_score}/10</strong> · ${badge} ${moodStr ? "· " + escapeHtml(moodStr) : ""}</div>
+                ${videoUrl ? `<div class="bili-item-meta">🔗 链接：<a href="${escapeHtml(videoUrl)}" target="_blank" rel="noopener" style="color:#7dd3fc; word-break:break-all;">${escapeHtml(videoUrl)}</a></div>` : ""}
               </div>
               <button class="btn btn-secondary btn-sm" onclick="window.deleteBiliLog(${it.id})">删除</button>
             </div>
@@ -4831,12 +4846,15 @@ async function loadBilibiliLists() {
         const typeLabel = it.msg_type === "at_me" ? "@我来看视频" : "回复了我的评论";
         const statusMap = { replied: "✅ 已回复", dry_run: "🧪 演练回复", ignored: "⏭️ 已忽略", failed: "❌ 回复失败" };
         const moodStr = formatMoodDelta(it.mood_delta);
+        const timeStr = formatBiliTime(it.created_at);
+        const videoUrl = it.bvid ? `https://www.bilibili.com/video/${it.bvid}` : (it.aid ? `https://www.bilibili.com/video/av${it.aid}` : "");
         return `
           <div class="bili-item-card">
             <div class="bili-item-head">
               <div>
                 <div style="font-size:13.5px; font-weight:600;">${who} · ${typeLabel} ·《${escapeHtml(it.video_title || ("av" + it.aid))}》</div>
-                <div class="bili-item-meta">${statusMap[it.status] || it.status} ${it.memory_written ? "· 🧠 已沉淀主人记忆" : ""} ${moodStr ? "· " + escapeHtml(moodStr) : ""}</div>
+                <div class="bili-item-meta">🕒 ${escapeHtml(timeStr || "-")} · ${statusMap[it.status] || it.status} ${it.memory_written ? "· 🧠 已沉淀主人记忆" : ""} ${moodStr ? "· " + escapeHtml(moodStr) : ""}</div>
+                ${videoUrl ? `<div class="bili-item-meta">🔗 链接：<a href="${escapeHtml(videoUrl)}" target="_blank" rel="noopener" style="color:#7dd3fc; word-break:break-all;">${escapeHtml(videoUrl)}</a></div>` : ""}
               </div>
               <button class="btn btn-secondary btn-sm" onclick="window.deleteBiliInteraction(${it.id})">删除</button>
             </div>
@@ -4905,6 +4923,7 @@ async function loadBilibiliPanel() {
     setVal("bili-daily-comments", cfg.daily_comment_limit ?? 5);
     setVal("bili-comment-cooldown", cfg.comment_cooldown_minutes ?? 45);
     setVal("bili-daily-replies", cfg.daily_reply_limit ?? 15);
+    setVal("bili-llm-max-tokens", cfg.llm_max_tokens ?? 2000);
     setVal("bili-max-turns", cfg.max_thread_turns_per_user ?? 2);
 
     await loadBilibiliLists();
@@ -4975,6 +4994,7 @@ function initBilibiliHandlers() {
         daily_comment_limit: Number(document.getElementById("bili-daily-comments")?.value || 5),
         comment_cooldown_minutes: Number(document.getElementById("bili-comment-cooldown")?.value || 45),
         daily_reply_limit: Number(document.getElementById("bili-daily-replies")?.value || 15),
+        llm_max_tokens: Number(document.getElementById("bili-llm-max-tokens")?.value ?? 2000),
         max_thread_turns_per_user: Number(document.getElementById("bili-max-turns")?.value || 2),
       };
       const sess = document.getElementById("bili-sessdata")?.value?.trim();

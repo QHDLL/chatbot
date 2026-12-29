@@ -8,11 +8,14 @@
 """
 
 import hashlib
+import hmac
 import json
 import logging
+import random
 import re
 import time
 import urllib.parse
+import uuid
 from typing import Any, Dict, List, Optional, Tuple
 import httpx
 
@@ -78,6 +81,15 @@ class BilibiliClient:
         self._wbi_img_key: str = ""
         self._wbi_sub_key: str = ""
         self._wbi_updated_at: float = 0.0
+        self._buvid3: str = ""
+        self._buvid4: str = ""
+        self._b_nut: str = ""
+        self._uuid_cookie: str = ""
+        self._bili_ticket: str = ""
+        self._bili_ticket_expires: int = 0
+        self._buvid_updated_at: float = 0.0
+        from engine.bilibili_browser import BilibiliBrowserPoster
+        self._browser_poster = BilibiliBrowserPoster()
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
@@ -147,9 +159,12 @@ class BilibiliClient:
         url: str,
         form: Dict[str, Any],
         cookies: Optional[Dict[str, str]] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         client = self._get_client()
-        resp = await client.post(url, data=form, cookies=cookies or None)
+        resp = await client.post(
+            url, data=form, cookies=cookies or None, headers=extra_headers or None
+        )
         try:
             data = resp.json()
         except Exception as exc:
@@ -627,6 +642,98 @@ class BilibiliClient:
             })
         return out
 
+    @staticmethod
+    def _gen_b_lsid() -> str:
+        hex_part = "".join(random.choice("0123456789ABCDEF") for _ in range(8))
+        ts_hex = format(int(time.time() * 1000), "X")
+        return f"{hex_part}_{ts_hex}"
+
+    @staticmethod
+    def _gen_web_uuid() -> str:
+        u = str(uuid.uuid4()).upper()
+        ms = str(int(time.time() * 1000) % 100000).zfill(5)
+        return f"{u}{ms}infoc"
+
+    async def _ensure_bili_ticket(self, csrf: str = "") -> Tuple[str, int]:
+        """调用 B 站官方 GenWebTicket 接口获取实时风控票据 bili_ticket，显著降低发评被软拦截吞评概率"""
+        now = int(time.time())
+        if self._bili_ticket and self._bili_ticket_expires > now + 300:
+            return self._bili_ticket, self._bili_ticket_expires
+        try:
+            hexsign = hmac.new(
+                b"XgwSnGZ1p", f"ts{now}".encode("utf-8"), hashlib.sha256
+            ).hexdigest()
+            client = self._get_client()
+            resp = await client.post(
+                "https://api.bilibili.com/bapis/bilibili.api.ticket.v1.Ticket/GenWebTicket",
+                params={
+                    "key_id": "ec02",
+                    "hexsign": hexsign,
+                    "context[ts]": str(now),
+                    "csrf": csrf or "",
+                },
+            )
+            data = (resp.json().get("data") or {})
+            ticket = str(data.get("ticket") or "").strip()
+            ttl = int(data.get("ttl") or 259200)
+            if ticket:
+                self._bili_ticket = ticket
+                self._bili_ticket_expires = now + ttl
+        except Exception as exc:
+            logger.debug(f"获取 bili_ticket 跳过: {exc}")
+        return self._bili_ticket, self._bili_ticket_expires
+
+    async def _ensure_web_fingerprints(self, csrf: str = "") -> Dict[str, str]:
+        """补齐完整 Web 端浏览器指纹 Cookie（buvid3 / buvid4 / b_nut / _uuid / b_lsid / bili_ticket）"""
+        now = time.time()
+        if not self._uuid_cookie:
+            self._uuid_cookie = self._gen_web_uuid()
+
+        if not self._buvid3 or (now - self._buvid_updated_at >= 3600 * 24):
+            client = self._get_client()
+            # 1. 访问主站预热获取服务端下发的 b_nut / buvid3
+            try:
+                home_resp = await client.get("https://www.bilibili.com/")
+                if home_resp.cookies.get("b_nut"):
+                    self._b_nut = str(home_resp.cookies.get("b_nut"))
+                if home_resp.cookies.get("buvid3"):
+                    self._buvid3 = str(home_resp.cookies.get("buvid3"))
+            except Exception as exc:
+                logger.debug(f"预热 B 站主站 Cookie 跳过: {exc}")
+
+            # 2. 调用官方指纹接口获取 buvid3 / buvid4
+            try:
+                resp = await client.get("https://api.bilibili.com/x/frontend/finger/spi")
+                data = (resp.json().get("data") or {})
+                b3 = str(data.get("b_3") or "").strip()
+                b4 = str(data.get("b_4") or "").strip()
+                if b3:
+                    self._buvid3 = b3
+                if b4:
+                    self._buvid4 = b4
+                self._buvid_updated_at = now
+            except Exception as exc:
+                logger.debug(f"获取 buvid3/buvid4 跳过: {exc}")
+
+            if not self._b_nut:
+                self._b_nut = str(int(now))
+
+        ticket, ticket_exp = await self._ensure_bili_ticket(csrf=csrf)
+
+        fp: Dict[str, str] = {
+            "_uuid": self._uuid_cookie,
+            "b_lsid": self._gen_b_lsid(),
+            "b_nut": self._b_nut or str(int(now)),
+        }
+        if self._buvid3:
+            fp["buvid3"] = self._buvid3
+        if self._buvid4:
+            fp["buvid4"] = self._buvid4
+        if ticket:
+            fp["bili_ticket"] = ticket
+            fp["bili_ticket_expires"] = str(ticket_exp)
+        return fp
+
     async def post_comment(
         self,
         aid: int,
@@ -635,8 +742,9 @@ class BilibiliClient:
         root: int = 0,
         parent: int = 0,
         at_name_to_mid: Optional[Dict[str, int]] = None,
+        bvid: str = "",
     ) -> Dict[str, Any]:
-        """发表评论或回复楼层 (/x/v2/reply/add)，支持传入 at_name_to_mid 触发真实 @ 蓝字与推送通知"""
+        """发表评论或回复楼层 (/x/v2/reply/add)：优先使用 Playwright 真实浏览器提交，不可用时平滑降级 httpx"""
         sess = cookies.get("SESSDATA") or ""
         jct = cookies.get("bili_jct") or ""
         if not sess or not jct:
@@ -645,12 +753,76 @@ class BilibiliClient:
         if not clean_msg:
             raise BilibiliError("评论内容不能为空", code=-400)
 
+        # 优先路径：Playwright 真实浏览器（Chrome -> Edge -> Chromium）
+        if self._browser_poster.is_available():
+            try:
+                pw_res = await self._browser_poster.post_comment(
+                    aid=aid,
+                    message=clean_msg,
+                    cookies=cookies,
+                    root=root,
+                    parent=parent,
+                    at_name_to_mid=at_name_to_mid,
+                    bvid=bvid,
+                )
+                http_status = int(pw_res.get("http_status") or 0)
+                data = pw_res.get("json")
+                if http_status == 412:
+                    raise BilibiliRiskError("B站返回 HTTP 412 风控拦截", code=412)
+                if isinstance(data, dict):
+                    code = int(data.get("code", 0))
+                    msg = str(data.get("message") or data.get("msg") or "")
+                    if code == 0:
+                        d = data.get("data") or {}
+                        reply_obj = d.get("reply") or {}
+                        members = (reply_obj.get("content") or {}).get("members") or []
+                        at_mids = [str(m.get("mid")) for m in members if isinstance(m, dict) and m.get("mid")]
+                        rpid = str(d.get("rpid") or d.get("rpid_str") or "")
+                        logger.info(
+                            f"[BilibiliClient][Browser] 评论已提交 aid={aid} bvid={bvid} rpid={rpid} "
+                            f"ui_submit={pw_res.get('ui_submit')} at_recognized_mids={at_mids} toast={d.get('success_toast') or ''}"
+                        )
+                        return {
+                            "rpid": rpid,
+                            "success_toast": str(d.get("success_toast") or ""),
+                            "at_mids": at_mids,
+                            "via": "browser",
+                        }
+                    if code in (-101, -111):
+                        raise BilibiliAuthError(f"B站登录凭证失效 (code={code}: {msg})", code=code)
+                    if code in (-352, -412, -799, 12015, 12025, 12051):
+                        raise BilibiliRiskError(f"B站风控或频率限制 (code={code}: {msg})", code=code)
+                    raise BilibiliError(f"B站接口报错 (code={code}: {msg})", code=code)
+            except (BilibiliAuthError, BilibiliRiskError, BilibiliError):
+                raise
+            except Exception as bw_exc:
+                logger.warning(f"[BilibiliClient] 真实浏览器发评异常，降级使用 httpx: {bw_exc}")
+
+        # 降级路径：纯 httpx（含完整 Web 指纹与 bili_ticket）
+        fp_cookies = await self._ensure_web_fingerprints(csrf=jct)
+        send_cookies = dict(fp_cookies)
+        send_cookies.update(cookies)
+
+        video_ref = (
+            f"https://www.bilibili.com/video/{bvid.strip()}/"
+            if bvid and bvid.strip()
+            else f"https://www.bilibili.com/video/av{int(aid)}/"
+        )
+        extra_headers = {
+            "Referer": video_ref,
+            "Origin": "https://www.bilibili.com",
+            "Sec-Fetch-Site": "same-site",
+            "Sec-Fetch-Mode": "cors",
+            "Sec-Fetch-Dest": "empty",
+        }
+
         form: Dict[str, Any] = {
             "type": 1,
             "oid": int(aid),
             "message": clean_msg[:500],
             "plat": 1,
             "csrf": jct,
+            "gaia_source": "main_web",
             "statistics": '{"appId":100,"platform":5}',
         }
         if int(root or 0) > 0:
@@ -658,15 +830,28 @@ class BilibiliClient:
         if int(parent or 0) > 0:
             form["parent"] = int(parent)
         if at_name_to_mid:
-            form["at_name_to_mid"] = json.dumps(at_name_to_mid, ensure_ascii=False)
+            form["at_name_to_mid"] = json.dumps(
+                at_name_to_mid, ensure_ascii=False, separators=(",", ":")
+            )
 
         res = await self._post_form_json(
             "https://api.bilibili.com/x/v2/reply/add",
             form=form,
-            cookies=cookies,
+            cookies=send_cookies,
+            extra_headers=extra_headers,
         )
         d = res.get("data") or {}
+        reply_obj = d.get("reply") or {}
+        members = (reply_obj.get("content") or {}).get("members") or []
+        at_mids = [str(m.get("mid")) for m in members if isinstance(m, dict) and m.get("mid")]
+        rpid = str(d.get("rpid") or d.get("rpid_str") or "")
+        logger.info(
+            f"[BilibiliClient][httpx] 评论已提交 aid={aid} bvid={bvid} rpid={rpid} "
+            f"at_recognized_mids={at_mids} toast={d.get('success_toast') or ''}"
+        )
         return {
-            "rpid": str(d.get("rpid") or d.get("rpid_str") or ""),
+            "rpid": rpid,
             "success_toast": str(d.get("success_toast") or ""),
+            "at_mids": at_mids,
+            "via": "httpx",
         }

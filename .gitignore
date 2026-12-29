@@ -16,6 +16,7 @@ v1/data/*.db
 v1/data/*.db-wal
 v1/data/*.db-shm
 v1/data/uploads/
+v1/data/bilibili_browser_profile/
 
 # Python 缓存与虚拟环境
 __pycache__/

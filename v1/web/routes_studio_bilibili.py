@@ -51,6 +51,7 @@ class BilibiliConfigPayload(BaseModel):
     notify_qq_on_quota_exhausted: Optional[int] = None
     max_video_age_days: Optional[int] = None
     strict_tag_filter: Optional[int] = None
+    llm_max_tokens: Optional[int] = None
     respect_sleep: Optional[int] = None
     inject_to_prompt: Optional[int] = None
     qq_sync_share_enabled: Optional[int] = None

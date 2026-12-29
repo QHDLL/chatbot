@@ -198,7 +198,9 @@ class BilibiliSurfer:
     # ------------------------------------------------------------------
     @staticmethod
     def _extract_json_obj(raw_text: str) -> Dict[str, Any]:
+        # 剥离完整或未闭合的 <think> 思考块
         cleaned = re.sub(r"<think>.*?</think>", "", str(raw_text or ""), flags=re.DOTALL).strip()
+        cleaned = re.sub(r"<think>.*$", "", cleaned, flags=re.DOTALL).strip()
         # 优先剥离 markdown 代码块
         m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, flags=re.DOTALL)
         candidate = m.group(1) if m else cleaned
@@ -211,19 +213,33 @@ class BilibiliSurfer:
                     return obj
             except Exception:
                 pass
-        return {}
+        # 容错：若 JSON 意外被截断，尝试按字段正则抢救已完整输出的键值，绝不把残缺 JSON 当正文入库
+        salvaged: Dict[str, Any] = {}
+        sm = re.search(r'"interest_score"\s*:\s*(\d+)', candidate)
+        if sm:
+            salvaged["interest_score"] = int(sm.group(1))
+        for key in ("persona_summary", "reaction", "comment_text", "reply_text", "memory_summary"):
+            km = re.search(rf'"{key}"\s*:\s*"((?:[^"\\]|\\.)*)"', candidate)
+            if km:
+                try:
+                    salvaged[key] = json.loads(f'"{km.group(1)}"')
+                except Exception:
+                    salvaged[key] = km.group(1)
+        return salvaged
 
-    async def _build_persona_prompt(self, char: Dict[str, Any], is_master: bool = False) -> str:
-        """构建完整性格驱动的系统提示词（含性格滑块、口头禅、当前情绪与 Few-Shot 台词抽样）"""
+    async def _build_persona_prompt(
+        self, char: Dict[str, Any], is_master: bool = False, include_master_bond: bool = False
+    ) -> str:
+        """构建高保真角色人格提示词（完整复用 persona_system、核心标签、性格滑块、口头禅、当前情绪与 5 条 Few-Shot 台词）"""
         cid = int(char["id"])
-        name = char.get("name") or "大肥鱼"
-        bio = char.get("persona_system") or "你是一个性格鲜明的拟人化角色。"
+        name = char.get("name") or "角色"
+        desc = (char.get("description") or "").strip()
+        bio = (char.get("persona_system") or "你是一个性格鲜明的拟人化角色。").strip()
         raw_catch = char.get("catchphrases") or []
         catchphrases = "、".join(raw_catch) if isinstance(raw_catch, list) else str(raw_catch)
         forbidden = char.get("forbidden_words") or ["作为一个AI", "有什么可以帮您"]
         forbidden_str = "、".join(forbidden) if isinstance(forbidden, list) else str(forbidden)
 
-        # 读取当前七维情绪，让总结与观后感带真实当下心境
         mood_hint = ""
         try:
             mood = await self.state_machine.get_or_init_mood(cid)
@@ -235,40 +251,43 @@ class BilibiliSurfer:
         except Exception:
             pass
 
-        # 随机抽样 2~3 条台词语料作为语气锚点
+        # 随机抽样 5 条台词语料作为强力语气锚点（与聊天主引擎对齐）
         sample_lines_block = ""
         try:
             lines = await self.db.get_lines(cid)
             if lines:
-                picks = random.sample(lines, min(3, len(lines)))
+                picks = random.sample(lines, min(5, len(lines)))
                 formatted = [
-                    f"「{str(l.get('content', l.get('line_text', ''))).strip()}」"
+                    f"- 「{str(l.get('content', l.get('line_text', ''))).strip()}」"
                     for l in picks
                     if str(l.get("content", l.get("line_text", ""))).strip()
                 ]
                 if formatted:
-                    sample_lines_block = "\n【你的日常说话语气样本（请模仿这种口吻与节奏）】\n" + "\n".join(formatted)
+                    sample_lines_block = (
+                        "\n【你的原声台词样本（写见闻总结、观后感、评论时，必须严格模仿这种语气、断句与用词质感）】\n"
+                        + "\n".join(formatted)
+                    )
         except Exception:
             pass
 
-        if is_master and bool(char.get("enable_master_persona", 1)):
-            master_bio = char.get("master_persona_system") or (
-                "面前的人是你唯一认同和最依赖的主人，面对主人你会瞬间软化、撒娇、护短且格外在意对方。"
-            )
-            m_self = char.get("master_self_names") or ["咱", "我"]
-            m_user = char.get("master_user_names") or ["主人"]
-            m_sliders = char.get("master_sliders") or {}
+        use_master = (is_master or include_master_bond) and bool(char.get("enable_master_persona", 1))
+        master_bio = (char.get("master_persona_system") or "").strip()
+
+        if use_master:
+            m_self = char.get("master_self_names") or char.get("self_names") or ["我"]
+            m_user = char.get("master_user_names") or ["你"]
+            m_sliders = char.get("master_sliders") or char.get("sliders") or {}
             self_name = m_self[0] if isinstance(m_self, list) and m_self else "我"
-            user_name = m_user[0] if isinstance(m_user, list) and m_user else "主人"
+            user_names_str = "、".join(m_user) if isinstance(m_user, list) else str(m_user)
             tsun = m_sliders.get("tsundere", 25)
             lively = m_sliders.get("lively", 85)
             sharp = m_sliders.get("sharp", 10)
             life = m_sliders.get("life", 90)
             slider_line = f"傲娇度 {tsun}% · 活泼度 {lively}% · 毒舌度 {sharp}% · 生活依恋感 {life}%"
             bond_block = (
-                f"【面对主人的专属羁绊】\n{master_bio}\n"
-                f"- 自称：{self_name}；称呼主人：{user_name}\n"
-                f"- 对主人性格倾斜：{slider_line}"
+                (f"【面对绑定大号（核心羁绊对象）的专属设定】\n{master_bio}\n" if master_bio else "")
+                + f"- 第一人称自称：{self_name}；称呼对方参考：{user_names_str}（若上述专属设定中有明确称谓规范或禁称，以专属设定为最高优先级）\n"
+                + f"- 性格倾斜：{slider_line}"
             )
         else:
             self_names = char.get("self_names") or ["我"]
@@ -280,20 +299,22 @@ class BilibiliSurfer:
             life = sliders.get("life", 80)
             slider_line = f"傲娇度 {tsun}% · 活泼度 {lively}% · 毒舌度 {sharp}% · 生活烟火气 {life}%"
             bond_block = (
-                f"- 你的第一人称自称：{self_name}\n"
+                f"- 第一人称自称：{self_name}\n"
                 f"- 性格倾向：{slider_line}"
             )
 
         return (
-            f"你是「{name}」。\n"
-            f"基础人设：{bio}\n"
+            f"你是「{name}」" + (f"（核心特质：{desc}）" if desc else "") + "。\n"
+            f"以下人设与语言规范拥有最高优先级，**无论写见闻总结、观后感还是发评论，都必须 100% 严格遵守，绝不允许出戏或退化成路人/AI 总结腔**：\n\n"
+            f"{bio}\n\n"
             f"{bond_block}\n"
             + (f"- 习惯口头禅：{catchphrases}\n" if catchphrases else "")
             + (f"- 当前七维情绪：[{mood_hint}]\n" if mood_hint else "")
             + sample_lines_block
-            + f"\n【绝对风格铁律】\n"
-            f"1. 严禁使用任何 AI 腔、客服腔或客观摘要腔（严禁说“该视频主要讲述了”“本视频介绍了”“总结来说”以及：{forbidden_str}）。\n"
-            f"2. 无论是总结视频见闻、写观后感还是发评论，都必须 100% 站在你自己的性格视角、带着你的自称、口癖与当下情绪去表达。"
+            + f"\n\n【防 OOC 绝对铁律】\n"
+            f"1. **见闻总结（persona_summary）、观后感（reaction）、评论（comment_text）三者全部必须用角色本人的第一人称口吻说出**，绝不可在“见闻总结”里切回第三人称客观播报腔（严禁“该视频讲了”“标题是在问”“总结来说”等旁白腔）。\n"
+            f"2. 严格遵守人设中的所有禁用词、句式偏好、年龄感与动作括号禁令；同时严禁 AI 助理腔（{forbidden_str}）。\n"
+            f"3. 严禁为了迎合 B 站而强行使用与你人设不符的网络烂梗或老气横秋的说教语气。"
         )
 
     async def _is_quota_exceeded(self, char_id: int, cfg: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
@@ -383,14 +404,14 @@ class BilibiliSurfer:
                 prompt=user_prompt,
                 system_prompt=sys_prompt,
                 temperature=0.85,
-                max_tokens=120,
+                max_tokens=int(cfg.get("llm_max_tokens", 2000)),
                 character=char,
             )
             msg_text = re.sub(r"<think>.*?</think>", "", str(msg_text or ""), flags=re.DOTALL).strip().strip('"“”')
             if msg_text:
                 from onebot.client import onebot_client
 
-                if onebot_client.is_connected:
+                if onebot_client.connected:
                     await onebot_client.send_private_msg(int(master_qq), msg_text)
                     await self.db.mark_bilibili_quota_exhausted(cid, notified=True)
                     logger.info(f"[BilibiliSurfer] 已向主人 QQ({master_qq}) 发送拟人化停刷骚扰: {msg_text}")
@@ -543,9 +564,12 @@ class BilibiliSurfer:
                 return matched
 
             browsed_results: List[Dict[str, Any]] = []
-            sys_prompt = await self._build_persona_prompt(char, is_master=False)
-            interest_kws = ", ".join(cfg.get("interest_keywords") or []) or "随缘看有趣的"
+            # 主动刷站并 @ 绑定大号时，同时携带核心羁绊设定，避免评论口吻违背对大号的称谓与人设
             master_name = (cfg.get("master_bili_name") or "").strip()
+            sys_prompt = await self._build_persona_prompt(
+                char, is_master=False, include_master_bond=bool(master_name)
+            )
+            interest_kws = ", ".join(cfg.get("interest_keywords") or []) or "随缘看有趣的"
             min_score = int(cfg.get("comment_min_score") or 8)
             dry_run = bool(cfg.get("dry_run", 1))
             at_master = bool(cfg.get("at_master_on_comment", 1))
@@ -608,12 +632,12 @@ class BilibiliSurfer:
                     f"- 简介：{detail.get('desc') or '无'}\n"
                     f"- 热门评论参考：\n{comments_snippet}\n\n"
                     f"你的个人兴趣偏好：{interest_kws}\n"
-                    f"请完全按照你的性格、自称、口癖与当下情绪，用严格 JSON 输出你的刷站见闻与反应（不要输出多余解释）：\n"
+                    f"请 100% 沉浸在你的角色人格中（严格遵守系统提示里的全部语言规范、年龄感、句式偏好与禁用词），仅输出合法 JSON（不要输出多余解释）：\n"
                     f"{{\n"
-                    f'  "interest_score": 1到10的整数（只有真的非常感兴趣、想分享给主人的才打 {min_score} 分及以上）,\n'
-                    f'  "persona_summary": "按你的性格视角，用你自己说话的口吻一句话总结这视频讲了啥、你记住了什么点（20~55字，像跟朋友复述见闻，绝不要用“该视频介绍了”这种AI摘要腔）",\n'
-                    f'  "reaction": "你看完后心里的第一人称真实吐槽/观后感（20~55字，带足你的性格味道）",\n'
-                    f'  "comment_text": "如果你打分>={min_score}，写一条自然发在B站评论区、想分享给主人的短评（15~55字，贴合人设，不要自己乱加@，系统会自动处理@）；若打分<{min_score}留空",\n'
+                    f'  "interest_score": 1到10的整数（只有真的非常感兴趣、想喊绑定大号一起看的才打 {min_score} 分及以上）,\n'
+                    f'  "persona_summary": "必须用你本人的第一人称说话口吻，一句话复述这视频讲了啥以及你在意的地方（20~55字，严禁客观第三人称摘要腔）",\n'
+                    f'  "reaction": "你看完后脱口而出的第一人称纯台词观后感（20~55字，严禁动作括号、严禁旁白、严禁老气说教）",\n'
+                    f'  "comment_text": "如果你打分>={min_score}，写一条你准备在B站评论区喊绑定大号一起看的纯台词短评（15~55字，必须完全符合你对核心羁绊对象的说话方式与称谓禁令，不要自己加@，系统会自动加@）；若打分<{min_score}留空",\n'
                     f'  "mood_delta": {{"happy": 0, "wronged": 0, "tsundere": 0, "lazy": 0, "touched": 0, "shy": 0, "alert": 0}}（只填-3到+3的微小整数波动）\n'
                     f"}}"
                 )
@@ -621,8 +645,8 @@ class BilibiliSurfer:
                 raw_reply, token_u = await llm_client.chat_with_usage(
                     prompt=eval_prompt,
                     system_prompt=sys_prompt,
-                    temperature=0.85,
-                    max_tokens=420,
+                    temperature=0.8,
+                    max_tokens=int(cfg.get("llm_max_tokens", 2000)),
                     character=char,
                 )
                 usage = await self.db.add_bilibili_token_usage(
@@ -634,9 +658,15 @@ class BilibiliSurfer:
                 )
 
                 parsed = self._extract_json_obj(raw_reply)
+                if not parsed:
+                    logger.warning(f"[BilibiliSurfer] 视频 {detail.get('bvid')} 模型未返回合法 JSON，已跳过入库避免写入残缺文本: {raw_reply[:120]}")
+                    continue
                 score = max(1, min(10, int(parsed.get("interest_score") or 5)))
                 persona_summary = str(parsed.get("persona_summary") or "").strip()
-                reaction = str(parsed.get("reaction") or raw_reply[:80]).strip()
+                reaction = str(parsed.get("reaction") or persona_summary).strip()
+                if not reaction:
+                    logger.warning(f"[BilibiliSurfer] 视频 {detail.get('bvid')} 解析出空观后感，已跳过入库")
+                    continue
                 comment_text = str(parsed.get("comment_text") or "").strip()
                 raw_mood = parsed.get("mood_delta") if isinstance(parsed.get("mood_delta"), dict) else {}
 
@@ -649,46 +679,56 @@ class BilibiliSurfer:
                 comment_rpid = ""
 
                 if score >= min_score and aid > 0:
-                    can_comment, reason = await self._can_post_active_comment(cid, cfg)
-                    if can_comment:
-                        final_comment = comment_text or reaction
-                        if at_master and master_name and f"@{master_name}" not in final_comment:
-                            final_comment = f"@{master_name} {final_comment}"
-                        comment_text = final_comment[:200]
-
-                        if dry_run:
-                            comment_status = "dry_run"
-                        elif not cfg.get("has_cookie"):
-                            comment_status = "failed"
-                            self._last_error[cid] = "未登录 B 站小号，无法真实发表评论"
-                        else:
-                            try:
-                                await asyncio.sleep(random.uniform(2.5, 4.5))
-                                master_uid_str = str(cfg.get("master_bili_uid") or "").strip()
-                                at_map = (
-                                    {master_name: int(master_uid_str)}
-                                    if (at_master and master_name and master_uid_str.isdigit())
-                                    else None
-                                )
-                                post_res = await self.client.post_comment(
-                                    aid, comment_text, cookies, at_name_to_mid=at_map
-                                )
-                                comment_rpid = post_res.get("rpid", "")
-                                comment_status = "posted"
-                                self._auth_invalid[cid] = False
-                                # 可选同步发 QQ 告知主人
-                                if bool(cfg.get("qq_sync_share_enabled", 0)) and config.master_qq:
-                                    from onebot.client import onebot_client
-
-                                    if onebot_client.is_connected:
-                                        qq_note = f"刚在B站刷到一个超有意思的视频并@你啦！\n「{detail.get('title')}」\n{detail.get('url')}\n{reaction}"
-                                        await onebot_client.send_private_msg(int(config.master_qq), qq_note)
-                            except Exception as exc:
-                                comment_status = "failed"
-                                self._handle_bili_exception(cid, exc)
+                    master_uid_str = str(cfg.get("master_bili_uid") or "").strip()
+                    if not (master_name and master_uid_str.isdigit()):
+                        comment_status = "skipped"
+                        logger.info(f"[BilibiliSurfer] 角色 {cid} 未绑定主人 B 站大号（UID/昵称），按规则不发无 @ 评论")
                     else:
-                        comment_status = "cooldown" if "冷却" in reason else "limit_reached"
-                        logger.info(f"[BilibiliSurfer] 角色 {cid} 跳过发表评论：{reason}")
+                        can_comment, reason = await self._can_post_active_comment(cid, cfg)
+                        if can_comment:
+                            final_comment = (comment_text or reaction).strip()
+                            # 所有评论的视频一律强制以标准 "@昵称 "（带半角空格）开头并传入 at_name_to_mid
+                            final_comment = re.sub(
+                                rf"@{re.escape(master_name)}[\s，,、:：]*", "", final_comment
+                            ).strip()
+                            final_comment = f"@{master_name} {final_comment}"
+                            comment_text = final_comment[:200]
+
+                            if dry_run:
+                                comment_status = "dry_run"
+                            elif not cfg.get("has_cookie"):
+                                comment_status = "failed"
+                                self._last_error[cid] = "未登录 B 站小号，无法真实发表评论"
+                            else:
+                                try:
+                                    await asyncio.sleep(random.uniform(2.5, 4.5))
+                                    at_map = {master_name: int(master_uid_str)}
+                                    post_res = await self.client.post_comment(
+                                        aid,
+                                        comment_text,
+                                        cookies,
+                                        at_name_to_mid=at_map,
+                                        bvid=str(detail.get("bvid") or item.get("bvid") or ""),
+                                    )
+                                    comment_rpid = post_res.get("rpid", "")
+                                    comment_status = "posted"
+                                    self._auth_invalid[cid] = False
+                                    # 可选同步发 QQ 告知主人（独立容错，不影响已发表成功的 B 站评论状态）
+                                    if bool(cfg.get("qq_sync_share_enabled", 0)) and config.master_qq:
+                                        try:
+                                            from onebot.client import onebot_client
+
+                                            if onebot_client.connected:
+                                                qq_note = f"{reaction}\n《{detail.get('title')}》\n{detail.get('url')}"
+                                                await onebot_client.send_private_msg(int(config.master_qq), qq_note)
+                                        except Exception as qq_exc:
+                                            logger.warning(f"[BilibiliSurfer] QQ 同步通知主人失败（B站评论已发）: {qq_exc}")
+                                except Exception as exc:
+                                    comment_status = "failed"
+                                    self._handle_bili_exception(cid, exc)
+                        else:
+                            comment_status = "cooldown" if "冷却" in reason else "limit_reached"
+                            logger.info(f"[BilibiliSurfer] 角色 {cid} 跳过发表评论：{reason}")
 
                 await self.db.add_bilibili_log(
                     cid,
@@ -703,7 +743,7 @@ class BilibiliSurfer:
                         "summary": (persona_summary or reaction or detail.get("desc") or "")[:180],
                         "interest_score": score,
                         "reaction": reaction,
-                        "comment_text": comment_text if comment_status != "skipped" else "",
+                        "comment_text": comment_text if comment_status in ("posted", "dry_run") else "",
                         "comment_rpid": comment_rpid,
                         "comment_status": comment_status,
                         "mood_delta": applied_mood,
@@ -875,20 +915,20 @@ class BilibiliSurfer:
 
         sys_prompt = await self._build_persona_prompt(char, is_master=True)
         prompt = (
-            f"你最亲近的【主人】在 B 站一个视频的评论区里 @ 你过来看！\n"
+            f"你最亲近的核心羁绊对象（绑定大号）在 B 站一个视频的评论区里 @ 你过来看！\n"
             f"- 视频标题：{title}\n"
             f"- UP主：{author}\n"
             f"- 视频简介：{desc or '无'}\n"
             f"- 评论区热评：\n{comments_snippet}\n"
-            f"- 主人 @ 你时说的话：{item.get('incoming_content') or '（@你来看这个视频）'}\n\n"
-            f"请认真看完后，完全按照你对主人的专属性格与口吻回复主人，并严格输出 JSON：\n"
+            f"- 对方 @ 你时说的话：{item.get('incoming_content') or '（@你来看这个视频）'}\n\n"
+            f"请认真看完后，100% 严格按照你人设中对核心羁绊对象的专属称谓规范与性格口吻（绝不可违反人设中的称谓禁令，也不要出现容易被 B 站敏感词秒删的暴力/绑架字眼）回复对方的评论，并严格输出 JSON：\n"
             f"{{\n"
-            f'  "reply_text": "直接发在B站评论区回复主人的话（20~70字，自然亲近、有针对性地聊视频内容）",\n'
-            f'  "persona_summary": "用你自己的性格口吻，一句话记下主人@你看这个视频的见闻要点（20~55字，不要AI摘要腔）",\n'
-            f'  "reaction": "你心里的简短观后感（20~40字，带性格色彩）",\n'
-            f'  "mood_delta": {{"happy": 0, "wronged": 0, "tsundere": 0, "lazy": 0, "touched": 0, "shy": 0, "alert": 0}}（主人的互动影响较大，可填 -12 到 +12）,\n'
+            f'  "reply_text": "直接发在B站评论区回复对方的纯台词短评（20~65字，自然亲近、有针对性地聊视频内容，严禁动作括号与违规称谓）",\n'
+            f'  "persona_summary": "用你本人的第一人称口吻，一句话记下对方@你看这个视频的见闻要点（20~55字，不要AI摘要腔）",\n'
+            f'  "reaction": "你心里的简短第一人称观后感（20~45字，带性格色彩）",\n'
+            f'  "mood_delta": {{"happy": 0, "wronged": 0, "tsundere": 0, "lazy": 0, "touched": 0, "shy": 0, "alert": 0}}（核心羁绊对象的互动影响较大，可填 -12 到 +12）,\n'
             f'  "favorability_delta": -1.0到2.0之间的小数,\n'
-            f'  "memory_summary": "用符合你性格的一句话记下这次主人@你看视频的回忆"\n'
+            f'  "memory_summary": "用符合你性格的一句话记下这次对方@你看视频的回忆"\n'
             f"}}"
         )
 
@@ -896,7 +936,7 @@ class BilibiliSurfer:
             prompt=prompt,
             system_prompt=sys_prompt,
             temperature=0.8,
-            max_tokens=400,
+            max_tokens=int(cfg.get("llm_max_tokens", 2000)),
             character=char,
         )
         await self.db.add_bilibili_token_usage(
@@ -937,6 +977,7 @@ class BilibiliSurfer:
                     cookies=cookies,
                     root=int(item.get("root_rpid") or 0),
                     parent=int(item.get("parent_rpid") or 0),
+                    bvid=bvid,
                 )
                 reply_rpid = res.get("rpid", "")
                 status = "replied"
@@ -1000,19 +1041,19 @@ class BilibiliSurfer:
         title = item.get("video_title") or f"av{aid}"
         sys_prompt = await self._build_persona_prompt(char, is_master=is_master)
 
-        who_desc = "你最亲近的【主人】" if is_master else f"一位 B 站网友「{item.get('sender_name') or '路人'}」"
-        mood_range = "-12 到 +12（主人的话对你情绪影响很大）" if is_master else "-4 到 +4（路人评论对你情绪只有轻微波动）"
+        who_desc = "你最亲近的核心羁绊对象（绑定大号）" if is_master else f"一位 B 站网友「{item.get('sender_name') or '路人'}」"
+        mood_range = "-12 到 +12（对方的话对你情绪影响很大）" if is_master else "-4 到 +4（路人评论对你情绪只有轻微波动）"
         prompt = (
             f"在 B 站视频《{title}》的评论区里，{who_desc}回复了你的评论：\n"
             f"- 你原本的评论：{item.get('target_reply_content') or '（之前的评论）'}\n"
             f"- 对方回复你：{item.get('incoming_content') or ''}\n\n"
-            f"请结合你的性格判断是否值得回复，并严格输出 JSON：\n"
+            f"请 100% 遵守你的人设称谓与语言规范（避免容易触发 B 站敏感词秒删的暴力/极端字眼）判断是否值得回复，并严格输出 JSON：\n"
             f"{{\n"
-            f'  "should_reply": true 或 false（遇到明显广告/无意义引战可填 false；主人的回复必须填 true）,\n'
-            f'  "reply_text": "回复对方的自然短评（15~60字）",\n'
+            f'  "should_reply": true 或 false（遇到明显广告/无意义引战可填 false；核心羁绊对象的回复必须填 true）,\n'
+            f'  "reply_text": "回复对方的自然纯台词短评（15~60字，严禁违规称谓与动作括号）",\n'
             f'  "mood_delta": {{"happy": 0, "wronged": 0, "tsundere": 0, "lazy": 0, "touched": 0, "shy": 0, "alert": 0}}（填 {mood_range}）,\n'
-            f'  "favorability_delta": 0.0（仅主人回复时可填 -1.0 到 2.0）,\n'
-            f'  "memory_summary": "仅主人回复且有意义时用一句话总结，否则留空"\n'
+            f'  "favorability_delta": 0.0（仅核心羁绊对象回复时可填 -1.0 到 2.0）,\n'
+            f'  "memory_summary": "仅核心羁绊对象回复且有意义时用一句话总结，否则留空"\n'
             f"}}"
         )
 
@@ -1020,7 +1061,7 @@ class BilibiliSurfer:
             prompt=prompt,
             system_prompt=sys_prompt,
             temperature=0.8,
-            max_tokens=320,
+            max_tokens=int(cfg.get("llm_max_tokens", 2000)),
             character=char,
         )
         await self.db.add_bilibili_token_usage(

@@ -230,6 +230,7 @@ CREATE TABLE IF NOT EXISTS bilibili_configs (
     notify_qq_on_quota_exhausted INTEGER DEFAULT 1,
     max_video_age_days INTEGER DEFAULT 7,
     strict_tag_filter INTEGER DEFAULT 1,
+    llm_max_tokens INTEGER DEFAULT 2000,
     respect_sleep INTEGER DEFAULT 1,
     inject_to_prompt INTEGER DEFAULT 1,
     qq_sync_share_enabled INTEGER DEFAULT 0,
@@ -455,6 +456,8 @@ class StudioDatabase:
                     await db.execute("ALTER TABLE bilibili_configs ADD COLUMN max_video_age_days INTEGER DEFAULT 7")
                 if "strict_tag_filter" not in bcols:
                     await db.execute("ALTER TABLE bilibili_configs ADD COLUMN strict_tag_filter INTEGER DEFAULT 1")
+                if "llm_max_tokens" not in bcols:
+                    await db.execute("ALTER TABLE bilibili_configs ADD COLUMN llm_max_tokens INTEGER DEFAULT 2000")
 
             # 初始化基础全局设置
             await db.execute("INSERT OR IGNORE INTO global_settings (key, value) VALUES ('group_whitelist_mode', '1')")
@@ -2030,6 +2033,7 @@ class StudioDatabase:
             "notify_qq_on_quota_exhausted": 1,
             "max_video_age_days": 7,
             "strict_tag_filter": 1,
+            "llm_max_tokens": 2000,
             "respect_sleep": 1,
             "inject_to_prompt": 1,
             "qq_sync_share_enabled": 0,
@@ -2110,7 +2114,7 @@ class StudioDatabase:
             "daily_comment_limit", "daily_reply_limit", "max_thread_turns_per_user",
             "comment_cooldown_minutes", "daily_token_limit",
             "notify_qq_on_quota_exhausted", "max_video_age_days", "strict_tag_filter",
-            "respect_sleep", "inject_to_prompt",
+            "llm_max_tokens", "respect_sleep", "inject_to_prompt",
             "qq_sync_share_enabled",
         }
         str_fields = {
@@ -2161,6 +2165,7 @@ class StudioDatabase:
         merged["daily_token_limit"] = max(0, int(merged.get("daily_token_limit", 30000)))
         merged["max_video_age_days"] = max(0, min(365, int(merged.get("max_video_age_days", 7))))
         merged["strict_tag_filter"] = 1 if int(merged.get("strict_tag_filter", 1)) else 0
+        merged["llm_max_tokens"] = max(0, min(32768, int(merged.get("llm_max_tokens", 2000))))
         if not merged.get("sources"):
             merged["sources"] = ["popular"]
 
@@ -2177,7 +2182,7 @@ class StudioDatabase:
                     daily_comment_limit, daily_reply_limit, max_thread_turns_per_user,
                     comment_cooldown_minutes, daily_token_limit,
                     quota_persona_mode, quota_persona_custom, notify_qq_on_quota_exhausted,
-                    max_video_age_days, strict_tag_filter,
+                    max_video_age_days, strict_tag_filter, llm_max_tokens,
                     respect_sleep, inject_to_prompt, qq_sync_share_enabled, updated_at
                 ) VALUES (
                     ?, ?, ?, ?, ?,
@@ -2189,7 +2194,7 @@ class StudioDatabase:
                     ?, ?, ?,
                     ?, ?,
                     ?, ?, ?,
-                    ?, ?,
+                    ?, ?, ?,
                     ?, ?, ?, ?
                 )
                 ON CONFLICT(character_id) DO UPDATE SET
@@ -2223,6 +2228,7 @@ class StudioDatabase:
                     notify_qq_on_quota_exhausted = excluded.notify_qq_on_quota_exhausted,
                     max_video_age_days = excluded.max_video_age_days,
                     strict_tag_filter = excluded.strict_tag_filter,
+                    llm_max_tokens = excluded.llm_max_tokens,
                     respect_sleep = excluded.respect_sleep,
                     inject_to_prompt = excluded.inject_to_prompt,
                     qq_sync_share_enabled = excluded.qq_sync_share_enabled,
@@ -2259,6 +2265,7 @@ class StudioDatabase:
                     merged["notify_qq_on_quota_exhausted"],
                     merged["max_video_age_days"],
                     merged["strict_tag_filter"],
+                    merged["llm_max_tokens"],
                     merged["respect_sleep"],
                     merged["inject_to_prompt"],
                     merged["qq_sync_share_enabled"],

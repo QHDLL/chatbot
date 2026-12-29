@@ -1621,6 +1621,10 @@
               <input type="number" id="bili-daily-replies" class="studio-input" min="0" max="50" value="15">
             </div>
             <div class="form-group">
+              <label>单次输出 Token 上限（0 不限）</label>
+              <input type="number" id="bili-llm-max-tokens" class="studio-input" min="0" max="32768" step="200" value="2000">
+            </div>
+            <div class="form-group">
               <label>同贴同路人最多互回轮数</label>
               <input type="number" id="bili-max-turns" class="studio-input" min="1" max="5" value="2">
             </div>
@@ -2272,6 +2276,6 @@
 
   <div id="toast-container" class="toast-container"></div>
   <script src="/api/plugin/page/bridge-sdk.js"></script>
-  <script src="app.js?v=20261229a"></script>
+  <script src="app.js?v=20261229c"></script>
 </body>
 </html>
