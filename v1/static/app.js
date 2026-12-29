@@ -1422,7 +1422,7 @@ function setupEventListeners() {
   };
 
   // ⚡ 独立触发与拟人化连发保存逻辑 (每个角色独立生效)
-  async function saveDispatchSettings(autoRestart = false) {
+  async function saveDispatchSettings() {
     try {
       if (!state.activeCharId) {
         if (state.characters && state.characters.length > 0) {
@@ -1454,14 +1454,9 @@ function setupEventListeners() {
       const res = await api.post("api/studio/characters/save", payload);
       if (res.status === "success") {
         state.activeChar = { ...state.activeChar, ...payload };
-        if (autoRestart) {
-          showToast(`已成功保存【${state.activeChar.name || '当前角色'}】设置，正在重启服务...`, "info");
-          await triggerRealServiceRestart(document.getElementById("btn-header-restart"));
-          return;
-        } else {
-          showToast(`已成功保存【${state.activeChar.name || '当前角色'}】的独立触发与连发配置！`);
-        }
-        await loadCharacters();
+        showToast(`已成功保存【${state.activeChar.name || '当前角色'}】设置，正在重启服务...`, "info");
+        await triggerRealServiceRestart(document.getElementById("btn-header-restart"));
+        return;
       } else {
         showToast(res.message || "保存配置失败", "error");
       }
@@ -1472,11 +1467,9 @@ function setupEventListeners() {
   }
 
   const btnSaveDisp = document.getElementById("btn-save-dispatch");
-  if (btnSaveDisp) btnSaveDisp.onclick = () => saveDispatchSettings(true);
+  if (btnSaveDisp) btnSaveDisp.onclick = () => saveDispatchSettings();
   const btnSaveDispTop = document.getElementById("btn-save-dispatch-top");
-  if (btnSaveDispTop) btnSaveDispTop.onclick = () => saveDispatchSettings(true);
-  const btnSaveDispOnly = document.getElementById("btn-save-dispatch-only");
-  if (btnSaveDispOnly) btnSaveDispOnly.onclick = () => saveDispatchSettings(false);
+  if (btnSaveDispTop) btnSaveDispTop.onclick = () => saveDispatchSettings();
 
   // 💾 保存生物节律按钮绑定
   const btnSaveRhythm = document.getElementById("btn-save-rhythm");
@@ -1563,11 +1556,6 @@ function setupEventListeners() {
   const btnHeaderRestart = document.getElementById("btn-header-restart");
   if (btnHeaderRestart) {
     btnHeaderRestart.onclick = () => triggerRealServiceRestart(btnHeaderRestart);
-  }
-
-  const btnRestart = document.getElementById("btn-restart-service");
-  if (btnRestart) {
-    btnRestart.onclick = () => triggerRealServiceRestart(btnRestart);
   }
 
   // 保存情绪配置

@@ -1577,30 +1577,6 @@ body.studio-body {
   transform: translateY(1px);
 }
 
-.btn-restart-only {
-  background: #e2e8f0;
-  color: #0f172a;
-  font-weight: 600;
-  font-size: 14px;
-  padding: 12px 24px;
-  border-radius: 8px;
-  border: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  transition: background 0.15s, transform 0.15s;
-}
-
-.btn-restart-only:hover {
-  background: #ffffff;
-  transform: translateY(-1px);
-}
-
-.btn-restart-only:active {
-  transform: translateY(1px);
-}
-
 .active-char-badge {
   background: rgba(56, 189, 248, 0.15);
   color: #38bdf8;
