@@ -1,10 +1,10 @@
-# 🎭 QQ 拟人化角色扮演平台 (Character Studio)
+# 拟人化角色扮演平台 (Character Studio)
 
 基于 Python + FastAPI + NapCat (OneBot v11) 构建的独立高表现力拟人化 QQ 角色扮演平台（角色工坊 Character Studio）。
 
 ---
 
-## 📁 目录结构概览
+## 目录结构概览
 
 ```text
 e:/chatbot/
@@ -39,7 +39,7 @@ e:/chatbot/
 
 ---
 
-## 💻 新电脑完整部署指南
+## 新电脑完整部署指南
 
 ### 1. 环境准备
 
@@ -64,7 +64,7 @@ ollama pull bge-m3
 
 ---
 
-## 🚀 启动与使用
+## 启动与使用
 
 1. **一键启动**：双击根目录 [`一键启动.bat`](file:///e:/chatbot/一键启动.bat)。
    - 脚本会自动探测本机 Python（`.env.local` → 虚拟环境 → 系统 `PATH` → `py -3` → Conda/Anaconda）。
@@ -73,9 +73,3 @@ ollama pull bge-m3
 2. **打开角色工坊**：浏览器访问 `http://localhost:8080`（默认管理密码 `admin123`，建议登录后及时修改）。
    - 在面板中填入你的大模型 `API Key`（支持 DeepSeek、OpenAI 兼容接口或本地 Ollama），配置角色档案、台词语料、表情包与白名单。
 3. **安全关闭**：双击根目录 [`一键关闭.bat`](file:///e:/chatbot/一键关闭.bat)，会安全释放端口 `8080` / `3001` 并关闭 NapCat，**不影响日常登录的主号 QQ**。
-
----
-
-## 📖 更多文档
-- 使用与功能说明：[`v1/README.md`](file:///e:/chatbot/v1/README.md)
-- 架构设计与工程规范：[`docs/`](file:///e:/chatbot/docs/)
