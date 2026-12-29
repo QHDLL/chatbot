@@ -62,8 +62,16 @@ class EventDispatcher:
         if user_id > 0 and self_id > 0 and user_id == self_id:
             return
 
-        raw_message = str(raw.get("raw_message") or raw.get("message") or "")
-        segments = cq_util.parse_raw_message(raw_message)
+        raw_msg_field = raw.get("message")
+        raw_message = str(raw.get("raw_message") or (raw_msg_field if isinstance(raw_msg_field, str) else "") or "")
+        if isinstance(raw_msg_field, list):
+            segments = [
+                MessageSegment(type=str(seg.get("type", "")), data=dict(seg.get("data") or {}))
+                for seg in raw_msg_field
+                if isinstance(seg, dict) and seg.get("type")
+            ]
+        else:
+            segments = cq_util.parse_raw_message(raw_message)
 
         event = OneBotMessageEvent(
             time=int(raw.get("time") or time.time()),
@@ -81,10 +89,14 @@ class EventDispatcher:
             target_id=int(raw.get("target_id")) if raw.get("target_id") else None
         )
 
-        # ── 防御 3：严格过滤无实际文本且无图片的内容 ──
+        # ── 防御 3：严格过滤无实际文本且无图片的内容（但放行群聊中纯 @机器人的消息） ──
         text = event.text_content
         images = event.image_urls
-        if not text and not images:
+        is_at_self = event.is_group and any(
+            s.type == "at" and str(s.data.get("qq", "")).strip() in (str(event.self_id), "all")
+            for s in event.message
+        )
+        if not text and not images and not is_at_self:
             return
 
         # ── 权限与黑白名单检查（先于快捷指令，防止被拉黑群/非白名单群误触发 #帮助 等指令） ──
@@ -98,7 +110,7 @@ class EventDispatcher:
                     if cmd_reply:
                         await onebot_client.send_private_msg(event.user_id, cmd_reply)
                     return
-            logger.debug(f"拒绝访问 [{reason}]: 用户 {event.user_id}, 群 {event.group_id}")
+            logger.info(f"[拦截] 拒绝访问 [{reason}]: 用户 {event.user_id}, 群 {event.group_id}")
             return
 
         # ── 防御 4：快捷指令前置截断（支持 #, ＃, /, 帮助 等快捷指令） ──
@@ -149,7 +161,10 @@ class EventDispatcher:
 
         # 触发模式检查 (at / keyword / both)
         trigger_mode = character.get("group_trigger_mode", "both")
-        is_at = any(s.type == "at" and s.data.get("qq") in (str(event.self_id), "all") for s in event.message)
+        is_at = any(
+            s.type == "at" and str(s.data.get("qq", "")).strip() in (str(event.self_id), "all")
+            for s in event.message
+        )
 
         # 关键词匹配
         kws = character.get("group_trigger_keywords", ["#ai"])
@@ -177,6 +192,10 @@ class EventDispatcher:
 
         if not triggered:
             return
+
+        # 若用户仅 @ 了机器人而未附带文字，补一句自然触发提示交给模型回应
+        if not text:
+            text = "(对方在群里@了你，没有说其他话)"
 
         # 冷却时间节律控制
         throttle = float(character.get("reply_throttle_seconds", 1.0))
