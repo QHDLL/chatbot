@@ -23,10 +23,10 @@ class PermissionManager:
 
     async def check_access(self, user_id: int, group_id: Optional[int] = None) -> Tuple[bool, str]:
         """
-        统一权限校验（实时读取数据库，面板增删白名单/黑名单无需重启立即生效）：
-        1. 主人直接放行
-        2. 黑名单用户/群一律拒绝（同时兼容 studio_db.access_control 与旧 blacklist 表）
-        3. 群聊/私聊白名单判定（同时兼容 studio_db.access_control 与旧 whitelist 表）
+        统一权限校验（实时读取面板 access_control 表，增删白名单/黑名单无需重启立即生效）：
+        1. 群聊黑名单与严格群白名单最高优先（无论发言者是否为主人）
+        2. 主人私聊直通；群聊通过群权限后放行
+        3. 用户黑名单与私聊白名单校验
         """
         from web.studio_context import studio_db
 
@@ -237,7 +237,7 @@ class PermissionManager:
                 f"专属态度、爱称与护短特权已全量激活~"
             )
 
-        # ── 9. 白名单与黑名单管理（主人特权，同步写入 studio_db 与旧表，实时生效） ──
+        # ── 9. 白名单与黑名单管理（主人特权，直接写入面板 access_control，实时生效） ──
         if action in ("加白名单", "添加白名单", "add_white"):
             if not self.is_master(user_id):
                 return "⚠️ 该指令为主人专用特权指令。"
@@ -255,7 +255,6 @@ class PermissionManager:
                 "allow_commands": 1,
                 "allow_proactive": 1,
             })
-            await permissions_repo.add_whitelist(type_, target_num, remark="主人指令添加")
             return f"✅ 已将 {type_} {target_num} 添加至白名单（无需重启，立即生效）！"
 
         if action in ("删白名单", "移除白名单", "del_white"):
@@ -266,7 +265,6 @@ class PermissionManager:
             target_num = int(args[0])
             from web.studio_context import studio_db
             await studio_db.delete_access_control(str(target_num))
-            await permissions_repo.remove_whitelist(target_num)
             return f"✅ 已将 {target_num} 从白名单中移除！"
 
         if action in ("拉黑", "block"):
@@ -285,7 +283,6 @@ class PermissionManager:
                 "allow_commands": 0,
                 "allow_proactive": 0,
             })
-            await permissions_repo.add_blacklist(target_num, group_id=0, remark="主人指令拉黑")
             return f"🚫 已将 QQ {target_num} 加入全局黑名单，对方发送的消息将被彻底忽略！"
 
         if action in ("解黑", "解除拉黑", "unblock"):
@@ -296,7 +293,6 @@ class PermissionManager:
             target_num = int(args[0])
             from web.studio_context import studio_db
             await studio_db.delete_access_control(str(target_num))
-            await permissions_repo.remove_blacklist(target_num)
             return f"✅ 已将 QQ {target_num} 从黑名单中移除！"
 
         # ── 10. 仅在私聊中对无法识别的显式指令给出提示；群聊静默忽略，避免误抢其他机器人指令（如 /wordle.guess） ──

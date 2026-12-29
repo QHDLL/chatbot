@@ -125,7 +125,7 @@ class ConversationsRepository:
     # ── 零 Token 关键词秒回 ──────────────────────────────────
 
     async def match_keyword(self, text: str) -> Optional[str]:
-        """匹配关键词规则，命中则返回快速回复，不消耗 Token（优先读取面板写入的 quick_keywords 表，并兼容旧 keywords 表）"""
+        """匹配关键词规则，命中则返回快速回复，不消耗 Token（读取面板 quick_keywords 表）"""
         if not text:
             return None
         text_clean = text.strip()
@@ -135,15 +135,13 @@ class ConversationsRepository:
         import re, random
 
         async with get_connection() as conn:
-            rules = []
-            for table in ("quick_keywords", "keywords"):
-                try:
-                    cursor = await conn.execute(
-                        f"SELECT keyword, match_mode, responses FROM {table} WHERE enabled = 1 ORDER BY id DESC"
-                    )
-                    rules.extend(await cursor.fetchall())
-                except Exception:
-                    continue
+            try:
+                cursor = await conn.execute(
+                    "SELECT keyword, match_mode, responses FROM quick_keywords WHERE enabled = 1 ORDER BY id DESC"
+                )
+                rules = await cursor.fetchall()
+            except Exception:
+                return None
 
             for r in rules:
                 kw = (r["keyword"] or "").strip()

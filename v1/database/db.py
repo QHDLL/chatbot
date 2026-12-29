@@ -137,31 +137,6 @@ CREATE TABLE IF NOT EXISTS memory_episodes (
     FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS whitelist (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    type TEXT NOT NULL,          -- 'user' | 'group'
-    qq_number INTEGER NOT NULL UNIQUE,
-    remark TEXT DEFAULT '',
-    created_at REAL NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS blacklist (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    group_id INTEGER DEFAULT 0,
-    remark TEXT DEFAULT '',
-    created_at REAL NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS keywords (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    keyword TEXT NOT NULL,
-    match_mode TEXT NOT NULL DEFAULT 'exact',  -- exact | fuzzy | regex
-    responses TEXT NOT NULL,                  -- JSON array
-    enabled INTEGER NOT NULL DEFAULT 1,
-    created_at REAL NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS conversations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     session_key TEXT NOT NULL,
@@ -225,10 +200,27 @@ async def _migrate_conversations_schema(conn: aiosqlite.Connection):
     logger.info("conversations 表结构迁移完成（session_id -> session_key）")
 
 
+LEGACY_OBSOLETE_TABLES = (
+    "whitelist",
+    "blacklist",
+    "keywords",
+    "preset_emojis",
+    "prompt_presets",
+    "trainer_whitelist",
+)
+
+
+async def _drop_legacy_tables(conn: aiosqlite.Connection):
+    """清理历史遗留且面板不可见的废弃旧表，避免幽灵数据干扰"""
+    for tbl in LEGACY_OBSOLETE_TABLES:
+        await conn.execute(f"DROP TABLE IF EXISTS {tbl}")
+
+
 async def init_db():
     """初始化数据库表并执行平滑迁移"""
     DB_DIR.mkdir(parents=True, exist_ok=True)
     async with get_connection() as conn:
         await conn.executescript(INIT_SCHEMA_SQL)
         await _migrate_conversations_schema(conn)
+        await _drop_legacy_tables(conn)
         await conn.commit()
