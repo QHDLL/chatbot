@@ -2115,7 +2115,7 @@ function setupEventListeners() {
 
   // 快捷关键词事件
   const btnOpenKw = document.getElementById("btn-open-keyword-modal");
-  if (btnOpenKw) btnOpenKw.onclick = () => openModal("modal-add-keyword");
+  if (btnOpenKw) btnOpenKw.onclick = () => openKeywordModal(null);
   const btnSubmitKw = document.getElementById("btn-submit-keyword");
   if (btnSubmitKw) btnSubmitKw.onclick = submitAddKeyword;
 
@@ -3001,11 +3001,45 @@ function renderKeywords() {
       <td><span class="line-cat-tag">${modeLabels[kw.match_mode] || kw.match_mode}</span></td>
       <td><div style="max-height:48px;overflow-y:auto;line-height:1.4">${preview}</div></td>
       <td>${kw.enabled ? '<span style="color:var(--accent-emerald)">✓ 启用</span>' : '<span style="color:var(--text-muted)">✕ 禁用</span>'}</td>
-      <td><button class="btn btn-danger btn-sm" onclick="deleteKeyword(${kw.id})">删除</button></td>
+      <td>
+        <div style="display:flex; gap:6px; flex-wrap:nowrap;">
+          <button class="btn btn-secondary btn-sm" onclick="editKeyword(${kw.id})">编辑</button>
+          <button class="btn btn-danger btn-sm" onclick="deleteKeyword(${kw.id})">删除</button>
+        </div>
+      </td>
     `;
     tbody.appendChild(tr);
   });
 }
+
+function openKeywordModal(kw = null) {
+  state.editingKeywordId = kw ? kw.id : null;
+  const titleEl = document.getElementById("modal-keyword-title");
+  if (titleEl) {
+    titleEl.textContent = kw ? "✏️ 编辑快捷关键词自动回复" : "🔑 添加快捷关键词自动回复";
+  }
+  const kwInput = document.getElementById("kw-input-keyword");
+  const modeInput = document.getElementById("kw-input-mode");
+  const respInput = document.getElementById("kw-input-responses");
+  const enabledInput = document.getElementById("kw-input-enabled");
+  if (kwInput) kwInput.value = kw ? (kw.keyword || "") : "";
+  if (modeInput) modeInput.value = kw ? (kw.match_mode || "exact") : "exact";
+  if (respInput) {
+    const resps = kw ? (Array.isArray(kw.responses) ? kw.responses : [kw.responses]) : [];
+    respInput.value = resps.filter(Boolean).join("\n");
+  }
+  if (enabledInput) enabledInput.checked = kw ? !!kw.enabled : true;
+  openModal("modal-add-keyword");
+}
+
+window.editKeyword = (id) => {
+  const kw = (state.keywords || []).find((item) => item.id === id);
+  if (!kw) {
+    showToast("未找到该关键词规则", "error");
+    return;
+  }
+  openKeywordModal(kw);
+};
 
 window.deleteKeyword = async (id) => {
   const confirmed = await showConfirmModal("🔑 删除关键词规则", `确定要删除该关键词规则吗？`);
@@ -3034,21 +3068,27 @@ async function submitAddKeyword() {
   const responses = responsesText.split("\n").map((s) => s.trim()).filter(Boolean);
   const enabled = document.getElementById("kw-input-enabled").checked;
 
-  const res = await api.post("api/studio/keywords/save", {
+  const payload = {
     keyword,
     match_mode: mode,
     responses,
     enabled,
-  });
+  };
+  if (state.editingKeywordId) {
+    payload.id = state.editingKeywordId;
+  }
+
+  const res = await api.post("api/studio/keywords/save", payload);
 
   if (res.status === "success") {
-    showToast("快捷关键词规则已保存！");
+    showToast(state.editingKeywordId ? "快捷关键词规则已更新！" : "快捷关键词规则已保存！");
+    state.editingKeywordId = null;
     closeModal("modal-add-keyword");
     document.getElementById("kw-input-keyword").value = "";
     document.getElementById("kw-input-responses").value = "";
     loadKeywords();
   } else {
-    showToast(res.message || "保存失败", "error");
+    showToast(res.detail || res.message || "保存失败", "error");
   }
 }
 
@@ -4921,6 +4961,7 @@ async function loadBilibiliPanel() {
     setVal("bili-jct", "");
     setVal("bili-master-uid", cfg.master_bili_uid || "");
     setVal("bili-master-name", cfg.master_bili_name || "");
+    setVal("bili-master-callname", cfg.bili_master_callname || "");
     setChk("bili-enabled", cfg.enabled);
     setChk("bili-dry-run", cfg.dry_run);
     setChk("bili-at-master", cfg.at_master_on_comment);
@@ -5011,6 +5052,7 @@ function initBilibiliHandlers() {
         max_video_age_days: Number(document.getElementById("bili-max-age-days")?.value || 0),
         master_bili_uid: document.getElementById("bili-master-uid")?.value?.trim() || "",
         master_bili_name: document.getElementById("bili-master-name")?.value?.trim() || "",
+        bili_master_callname: document.getElementById("bili-master-callname")?.value?.trim() || "",
         daily_token_limit: Number(document.getElementById("bili-daily-token-limit")?.value || 0),
         quota_persona_mode: document.getElementById("bili-quota-mode")?.value || "phone_taken",
         quota_persona_custom: document.getElementById("bili-quota-custom")?.value?.trim() || "",

@@ -853,7 +853,7 @@
                   <th style="width:100px;">匹配模式</th>
                   <th>预设回复语料 (随机触发)</th>
                   <th style="width:90px;">状态</th>
-                  <th style="width:80px;">操作</th>
+                  <th style="width:135px;">操作</th>
                 </tr>
               </thead>
               <tbody id="keywords-tbody">
@@ -1501,6 +1501,11 @@
                 <input type="text" id="bili-master-name" class="studio-input" placeholder="点击解析自动填入，也可手填">
               </div>
             </div>
+
+            <div class="form-group" style="margin-top:8px;">
+              <label>🛡️ B 站评论区对大号的安全称呼（可选，仅用于 B 站防阿瓦隆吞评，不影响 QQ 称呼）</label>
+              <input type="text" id="bili-master-callname" class="studio-input" placeholder="留空自动避开“呆货”等阿瓦隆敏感词，如填：大忙人 / 某人 / 管理员">
+            </div>
           </div>
 
           <!-- 卡片 2：核心开关与拟人化停刷情景 -->
@@ -2083,7 +2088,7 @@
   <div class="modal-backdrop" id="modal-add-keyword">
     <div class="modal-dialog">
       <div class="modal-header">
-        <h3>🔑 添加快捷关键词自动回复</h3>
+        <h3 id="modal-keyword-title">🔑 添加快捷关键词自动回复</h3>
         <button class="modal-close" data-close="modal-add-keyword">&times;</button>
       </div>
       <div class="modal-body">
@@ -2276,6 +2281,6 @@
 
   <div id="toast-container" class="toast-container"></div>
   <script src="/api/plugin/page/bridge-sdk.js"></script>
-  <script src="app.js?v=20261229d"></script>
+  <script src="app.js?v=20261230b"></script>
 </body>
 </html>

@@ -200,7 +200,12 @@ async def get_keywords():
 async def save_keyword(payload: Dict[str, Any] = Body(...)):
     if not payload.get("keyword"):
         raise HTTPException(status_code=400, detail="关键词不能为空")
-    kw_id = await studio_db.save_keyword(payload)
+    try:
+        kw_id = await studio_db.save_keyword(payload)
+    except Exception as exc:
+        if "UNIQUE constraint failed" in str(exc):
+            raise HTTPException(status_code=400, detail="该关键词规则已存在，请直接编辑原规则")
+        raise
     return {"status": "success", "id": kw_id, "message": "快捷关键词规则已保存"}
 
 
