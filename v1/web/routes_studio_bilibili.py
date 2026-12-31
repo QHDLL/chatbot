@@ -29,6 +29,7 @@ class BilibiliConfigPayload(BaseModel):
     clear_cookie: Optional[bool] = None
     master_bili_uid: Optional[str] = None
     master_bili_name: Optional[str] = None
+    bili_master_callname: Optional[str] = None
     interval_minutes: Optional[int] = None
     jitter_minutes: Optional[int] = None
     poll_interval_seconds: Optional[int] = None

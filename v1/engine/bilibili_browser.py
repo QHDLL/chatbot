@@ -336,15 +336,25 @@ class BilibiliBrowserPoster:
                     await context.add_cookies(pw_cookies)
 
                     page = context.pages[0] if context.pages else await context.new_page()
-                    # 仅屏蔽视频流媒体以提速，保留全部 JS 与页面资源确保风控环境完整
+                    # 仅屏蔽视频流媒体与广告埋点以提速并减少超时，保留全部主站 JS 与风控环境
                     await page.route(
                         "**/*.{mp4,m4s,flv,mp3,aac}",
                         lambda route: route.abort(),
                     )
+                    await page.route(
+                        "**://cm.bilibili.com/**",
+                        lambda route: route.abort(),
+                    )
 
-                    await page.goto(video_url, wait_until="domcontentloaded", timeout=25000)
+                    # 首次按 domcontentloaded 最多等 40 秒；若遇网络抖动超时，自动重试一次（wait_until=commit）
+                    try:
+                        await page.goto(video_url, wait_until="domcontentloaded", timeout=40000)
+                    except Exception as goto_exc:
+                        logger.info(f"[BilibiliBrowser] 首次打开视频页超时，正在重试: {goto_exc}")
+                        await page.goto(video_url, wait_until="commit", timeout=40000)
+                        await page.wait_for_timeout(3000)
 
-                    # 1. 优先尝试真实 UI 模拟输入 + 点击发布
+                    # 仅通过真实 UI 模拟输入 + 点击“发布”提交（不再静默降级到易被 B 站吞评的裸 fetch）
                     ui_res = await self._try_ui_reply(
                         page,
                         message=form_fields["message"],
@@ -357,29 +367,22 @@ class BilibiliBrowserPoster:
                         await page.wait_for_timeout(800)
                         return ui_res
 
-                    # 2. 兜底：在真实 Chrome 持久化页面上下文中调用原生 fetch
-                    result = await page.evaluate(
-                        """async (fields) => {
-                            const body = new URLSearchParams(fields);
-                            const resp = await fetch('https://api.bilibili.com/x/v2/reply/add', {
-                                method: 'POST',
-                                credentials: 'include',
-                                headers: {
-                                    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                                },
-                                body: body.toString(),
-                            });
-                            const text = await resp.text();
-                            try {
-                                return { http_status: resp.status, json: JSON.parse(text), ui_submit: false };
-                            } catch (e) {
-                                return { http_status: resp.status, raw: text.slice(0, 200), ui_submit: false };
-                            }
-                        }""",
-                        form_fields,
+                    # 若首次未点到评论框，刷新一次页面再重试一次真实 UI 提交
+                    logger.info(f"[BilibiliBrowser] 首次真实 UI 提交未命中，刷新页面重试一次: {video_url}")
+                    await page.reload(wait_until="domcontentloaded", timeout=40000)
+                    ui_res2 = await self._try_ui_reply(
+                        page,
+                        message=form_fields["message"],
+                        root=root,
+                        parent=parent,
+                        at_name=at_name,
+                        at_name_to_mid=at_name_to_mid,
                     )
-                    await page.wait_for_timeout(800)
-                    return result
+                    if ui_res2 and isinstance(ui_res2.get("json"), dict):
+                        await page.wait_for_timeout(800)
+                        return ui_res2
+
+                    raise RuntimeError("真实浏览器未能定位或点击页面评论框/发布按钮（已放弃发送，避免裸接口被吞评）")
             finally:
                 if context is not None:
                     try:

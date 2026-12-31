@@ -208,6 +208,7 @@ CREATE TABLE IF NOT EXISTS bilibili_configs (
     cookie_bili_jct TEXT DEFAULT '',
     master_bili_uid TEXT DEFAULT '',
     master_bili_name TEXT DEFAULT '',
+    bili_master_callname TEXT DEFAULT '',
     interval_minutes INTEGER DEFAULT 60,
     jitter_minutes INTEGER DEFAULT 15,
     poll_interval_seconds INTEGER DEFAULT 180,
@@ -458,6 +459,8 @@ class StudioDatabase:
                     await db.execute("ALTER TABLE bilibili_configs ADD COLUMN strict_tag_filter INTEGER DEFAULT 1")
                 if "llm_max_tokens" not in bcols:
                     await db.execute("ALTER TABLE bilibili_configs ADD COLUMN llm_max_tokens INTEGER DEFAULT 2000")
+                if "bili_master_callname" not in bcols:
+                    await db.execute("ALTER TABLE bilibili_configs ADD COLUMN bili_master_callname TEXT DEFAULT ''")
 
             # 初始化基础全局设置
             await db.execute("INSERT OR IGNORE INTO global_settings (key, value) VALUES ('group_whitelist_mode', '1')")
@@ -2031,6 +2034,7 @@ class StudioDatabase:
             "cookie_bili_jct": "",
             "master_bili_uid": "",
             "master_bili_name": "",
+            "bili_master_callname": "",
             "interval_minutes": 60,
             "jitter_minutes": 15,
             "poll_interval_seconds": 180,
@@ -2139,7 +2143,7 @@ class StudioDatabase:
         }
         str_fields = {
             "bot_uid", "bot_name", "master_bili_uid", "master_bili_name",
-            "quota_persona_mode", "quota_persona_custom",
+            "bili_master_callname", "quota_persona_mode", "quota_persona_custom",
         }
 
         for k in int_fields:
@@ -2195,6 +2199,7 @@ class StudioDatabase:
                 """INSERT INTO bilibili_configs (
                     character_id, enabled, dry_run, bot_uid, bot_name,
                     cookie_sessdata, cookie_bili_jct, master_bili_uid, master_bili_name,
+                    bili_master_callname,
                     interval_minutes, jitter_minutes, poll_interval_seconds,
                     sources, interest_keywords, preferred_tids, follow_uids,
                     max_videos_per_run, comment_min_score, at_master_on_comment,
@@ -2206,7 +2211,7 @@ class StudioDatabase:
                     respect_sleep, inject_to_prompt, qq_sync_share_enabled, updated_at
                 ) VALUES (
                     ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?,
                     ?, ?, ?,
                     ?, ?, ?, ?,
                     ?, ?, ?,
@@ -2226,6 +2231,7 @@ class StudioDatabase:
                     cookie_bili_jct = excluded.cookie_bili_jct,
                     master_bili_uid = excluded.master_bili_uid,
                     master_bili_name = excluded.master_bili_name,
+                    bili_master_callname = excluded.bili_master_callname,
                     interval_minutes = excluded.interval_minutes,
                     jitter_minutes = excluded.jitter_minutes,
                     poll_interval_seconds = excluded.poll_interval_seconds,
@@ -2263,6 +2269,7 @@ class StudioDatabase:
                     merged["cookie_bili_jct"],
                     merged["master_bili_uid"],
                     merged["master_bili_name"],
+                    merged["bili_master_callname"],
                     merged["interval_minutes"],
                     merged["jitter_minutes"],
                     merged["poll_interval_seconds"],

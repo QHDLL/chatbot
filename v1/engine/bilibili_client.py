@@ -796,7 +796,8 @@ class BilibiliClient:
             except (BilibiliAuthError, BilibiliRiskError, BilibiliError):
                 raise
             except Exception as bw_exc:
-                logger.warning(f"[BilibiliClient] 真实浏览器发评异常，降级使用 httpx: {bw_exc}")
+                # 当已安装 playwright 时，不再静默降级到容易被 B 站吞评的裸 httpx，直接报错并避免浪费冷却时间
+                raise BilibiliError(f"真实浏览器发评未完成（已阻止降级裸接口防吞评）: {bw_exc}", code=-503) from bw_exc
 
         # 降级路径：纯 httpx（含完整 Web 指纹与 bili_ticket）
         fp_cookies = await self._ensure_web_fingerprints(csrf=jct)

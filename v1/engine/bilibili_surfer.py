@@ -36,6 +36,9 @@ QUOTA_PERSONA_PRESETS: Dict[str, str] = {
     "eye_rest": "你今天看B站屏幕太久眼睛发酸，被勒令放下手机休息，今天不能再刷B站视频了",
 }
 
+# B 站评论区阿瓦隆高危“艾特辱骂/贬损”敏感词（仅在 B 站公开发评时规避，绝不影响 QQ 私聊）
+BILI_AVALON_BLOCKED_WORDS = ("呆货", "蠢货", "笨货", "傻货", "二货", "废物", "沙雕")
+
 
 def get_quota_persona_hint(cfg: Dict[str, Any]) -> str:
     """将 Token 耗尽转译为符合角色世界观的拟人化情景，绝不暴露 Token/API 等出戏词汇"""
@@ -227,8 +230,31 @@ class BilibiliSurfer:
                     salvaged[key] = km.group(1)
         return salvaged
 
+    @staticmethod
+    def _parse_safe_callnames(raw_callname: str) -> List[str]:
+        """支持用逗号/顿号/斜杠分隔配置多个 B 站安全称呼"""
+        parts = re.split(r"[,，、/\n]+", str(raw_callname or ""))
+        return [p.strip() for p in parts if p.strip()]
+
+    @staticmethod
+    def _sanitize_bili_public_text(text: str, safe_callnames: Optional[List[str]] = None) -> str:
+        """发往 B 站公开评论区的最后一道阿瓦隆防吞评净化（不影响 QQ 聊天）"""
+        out = str(text or "")
+        pool = [c for c in (safe_callnames or []) if c and not any(bw in c for bw in BILI_AVALON_BLOCKED_WORDS)]
+        if not pool:
+            pool = ["大忙人", "某人", "笨蛋管理员"]
+        for bad in BILI_AVALON_BLOCKED_WORDS:
+            if bad in out:
+                out = out.replace(bad, random.choice(pool))
+        return out
+
     async def _build_persona_prompt(
-        self, char: Dict[str, Any], is_master: bool = False, include_master_bond: bool = False
+        self,
+        char: Dict[str, Any],
+        is_master: bool = False,
+        include_master_bond: bool = False,
+        for_bili_public: bool = False,
+        bili_callname: str = "",
     ) -> str:
         """构建高保真角色人格提示词（完整复用 persona_system、核心标签、性格滑块、口头禅、当前情绪与 5 条 Few-Shot 台词）"""
         cid = int(char["id"])
@@ -278,8 +304,32 @@ class BilibiliSurfer:
             m_user = char.get("master_user_names") or ["你"]
             m_sliders = char.get("master_sliders") or char.get("sliders") or {}
             self_name = m_self[0] if isinstance(m_self, list) and m_self else str(m_self)
-            primary_user_name = m_user[0] if isinstance(m_user, list) and m_user else str(m_user)
-            user_names_str = "、".join(m_user) if isinstance(m_user, list) else str(m_user)
+            raw_names = m_user if isinstance(m_user, list) else [str(m_user)]
+
+            if for_bili_public:
+                custom_calls = self._parse_safe_callnames(bili_callname)
+                if custom_calls:
+                    safe_names = custom_calls
+                else:
+                    safe_names = [
+                        n for n in raw_names
+                        if n and not any(bw in str(n) for bw in BILI_AVALON_BLOCKED_WORDS)
+                    ]
+                    if not safe_names:
+                        safe_names = ["大忙人", "某人", "笨蛋管理员"]
+                primary_user_name = random.choice(safe_names)
+                user_names_str = "、".join(safe_names)
+                callname_rule = (
+                    f"- 【B站评论区安全称呼】：在 B 站公开评论区里请从以下称呼中自然轮换使用：{user_names_str}（本次建议优先用「{primary_user_name}」或偶尔省略称呼），"
+                    f"不要每条都死板放在开头重复同一句式；**严禁在 B 站评论区出现「呆货、蠢货、笨货、傻货、沙雕、滚、装死」等易触发阿瓦隆吞评的字眼**。\n"
+                )
+            else:
+                primary_user_name = raw_names[0] if raw_names else "你"
+                user_names_str = "、".join(raw_names)
+                callname_rule = (
+                    f"- 【称呼偏好】：你对对方的专属称呼是「{primary_user_name}」（可用：{user_names_str}）。\n"
+                )
+
             tsun = m_sliders.get("tsundere", 25)
             lively = m_sliders.get("lively", 85)
             sharp = m_sliders.get("sharp", 10)
@@ -288,7 +338,7 @@ class BilibiliSurfer:
             bond_block = (
                 (f"【面对绑定大号（核心羁绊对象）的专属设定】\n{master_bio}\n" if master_bio else "")
                 + f"- 第一人称自称：{self_name}\n"
-                + f"- 【最高优先级称呼】：你在面板中对对方的专属称呼已设定为「{primary_user_name}」（可用爱称：{user_names_str}），评论或回复对方时**必须优先称呼为「{primary_user_name}」**，不要擅自用其他旧称呼覆盖！\n"
+                + callname_rule
                 + f"- 性格倾斜：{slider_line}"
             )
         else:
@@ -394,7 +444,10 @@ class BilibiliSurfer:
             return
 
         persona_reason = get_quota_persona_hint(cfg)
-        sys_prompt = await self._build_persona_prompt(char, is_master=True)
+        bili_callname = (cfg.get("bili_master_callname") or "").strip()
+        sys_prompt = await self._build_persona_prompt(
+            char, is_master=True, for_bili_public=True, bili_callname=bili_callname
+        )
         user_prompt = (
             f"【当前发生的小插曲】\n{persona_reason}。\n"
             "你现在心里有点痒痒的/委屈/不甘心，决定主动给主人发一条 QQ 私聊消息骚扰一下、撒娇抱怨或讨要手机/求通融。\n"
@@ -566,10 +619,15 @@ class BilibiliSurfer:
                 return matched
 
             browsed_results: List[Dict[str, Any]] = []
-            # 主动刷站并 @ 绑定大号时，同时携带核心羁绊设定，避免评论口吻违背对大号的称谓与人设
+            # 主动刷站并 @ 绑定大号时，同时携带核心羁绊设定并启用 B 站公开区安全称呼过滤
             master_name = (cfg.get("master_bili_name") or "").strip()
+            bili_callname = (cfg.get("bili_master_callname") or "").strip()
             sys_prompt = await self._build_persona_prompt(
-                char, is_master=False, include_master_bond=bool(master_name)
+                char,
+                is_master=False,
+                include_master_bond=bool(master_name),
+                for_bili_public=True,
+                bili_callname=bili_callname,
             )
             interest_kws = ", ".join(cfg.get("interest_keywords") or []) or "随缘看有趣的"
             min_score = int(cfg.get("comment_min_score") or 8)
@@ -639,7 +697,7 @@ class BilibiliSurfer:
                     f'  "interest_score": 1到10的整数（只有真的非常感兴趣、想喊绑定大号一起看的才打 {min_score} 分及以上）,\n'
                     f'  "persona_summary": "必须用你本人的第一人称说话口吻，一句话复述这视频讲了啥以及你在意的地方（20~55字，严禁客观第三人称摘要腔）",\n'
                     f'  "reaction": "你看完后脱口而出的第一人称纯台词观后感（20~55字，严禁动作括号、严禁旁白、严禁老气说教）",\n'
-                    f'  "comment_text": "如果你打分>={min_score}，写一条你准备在B站评论区喊绑定大号一起看的纯台词短评（15~55字，必须完全符合你对核心羁绊对象的说话方式与称谓禁令，不要自己加@，系统会自动加@）；若打分<{min_score}留空",\n'
+                    f'  "comment_text": "如果你打分>={min_score}，写一条你准备在B站评论区喊绑定大号一起看的纯台词短评（15~55字，句式多样自然，不要句句都以相同称呼开头，避开滚/装死/沙雕/夜袭等易被B站阿瓦隆吞评的字眼，不要自己加@，系统会自动加@）；若打分<{min_score}留空",\n'
                     f'  "mood_delta": {{"happy": 0, "wronged": 0, "tsundere": 0, "lazy": 0, "touched": 0, "shy": 0, "alert": 0}}（只填-3到+3的微小整数波动）\n'
                     f"}}"
                 )
@@ -689,6 +747,10 @@ class BilibiliSurfer:
                         can_comment, reason = await self._can_post_active_comment(cid, cfg)
                         if can_comment:
                             final_comment = (comment_text or reaction).strip()
+                            # 发往 B 站公开评论区前净化阿瓦隆高危辱骂词（不影响 QQ）
+                            final_comment = self._sanitize_bili_public_text(
+                                final_comment, safe_callnames=self._parse_safe_callnames(bili_callname)
+                            )
                             # 所有评论的视频一律强制以标准 "@昵称 "（带半角空格）开头并传入 at_name_to_mid
                             final_comment = re.sub(
                                 rf"@{re.escape(master_name)}[\s，,、:：]*", "", final_comment
@@ -929,7 +991,10 @@ class BilibiliSurfer:
             f"- {c['uname']}: {c['message']}" for c in top_comments
         ) or "（暂无热评）"
 
-        sys_prompt = await self._build_persona_prompt(char, is_master=True)
+        bili_callname = (cfg.get("bili_master_callname") or "").strip()
+        sys_prompt = await self._build_persona_prompt(
+            char, is_master=True, for_bili_public=True, bili_callname=bili_callname
+        )
         prompt = (
             f"你最亲近的核心羁绊对象（绑定大号）在 B 站一个视频的评论区里 @ 你过来看！\n"
             f"- 视频标题：{title}\n"
@@ -967,6 +1032,9 @@ class BilibiliSurfer:
         reply_text = str(parsed.get("reply_text") or "").strip()
         if not reply_text:
             reply_text = re.sub(r"<think>.*?</think>", "", raw_reply, flags=re.DOTALL).strip()[:80]
+        reply_text = self._sanitize_bili_public_text(
+            reply_text, safe_callnames=self._parse_safe_callnames(bili_callname)
+        )
         persona_summary = str(parsed.get("persona_summary") or "").strip()
         reaction = str(parsed.get("reaction") or reply_text).strip()
         raw_mood = parsed.get("mood_delta") if isinstance(parsed.get("mood_delta"), dict) else {}
@@ -1055,7 +1123,10 @@ class BilibiliSurfer:
         cid = int(char["id"])
         aid = int(item.get("aid") or 0)
         title = item.get("video_title") or f"av{aid}"
-        sys_prompt = await self._build_persona_prompt(char, is_master=is_master)
+        bili_callname = (cfg.get("bili_master_callname") or "").strip()
+        sys_prompt = await self._build_persona_prompt(
+            char, is_master=is_master, for_bili_public=True, bili_callname=bili_callname
+        )
 
         who_desc = "你最亲近的核心羁绊对象（绑定大号）" if is_master else f"一位 B 站网友「{item.get('sender_name') or '路人'}」"
         mood_range = "-12 到 +12（对方的话对你情绪影响很大）" if is_master else "-4 到 +4（路人评论对你情绪只有轻微波动）"
@@ -1090,6 +1161,10 @@ class BilibiliSurfer:
         parsed = self._extract_json_obj(raw_reply)
         should_reply = True if is_master else bool(parsed.get("should_reply", True))
         reply_text = str(parsed.get("reply_text") or "").strip()
+        if reply_text:
+            reply_text = self._sanitize_bili_public_text(
+                reply_text, safe_callnames=self._parse_safe_callnames(bili_callname)
+            )
         raw_mood = parsed.get("mood_delta") if isinstance(parsed.get("mood_delta"), dict) else {}
 
         tier = "master_comment" if is_master else "stranger_comment"
@@ -1109,11 +1184,18 @@ class BilibiliSurfer:
 
         status = "ignored"
         reply_rpid = ""
+        bvid = ""
         if should_reply and reply_text:
             if dry_run:
                 status = "dry_run"
             else:
                 try:
+                    # 补查 bvid，确保浏览器打开标准 BV 锚点页 /video/BV.../#reply{parent}
+                    try:
+                        vdetail = await self.client.fetch_video_detail(aid=aid, cookies=cookies)
+                        bvid = str((vdetail or {}).get("bvid") or "")
+                    except Exception:
+                        bvid = ""
                     await asyncio.sleep(random.uniform(2.0, 4.0))
                     res = await self.client.post_comment(
                         aid=aid,
@@ -1121,6 +1203,7 @@ class BilibiliSurfer:
                         cookies=cookies,
                         root=int(item.get("root_rpid") or 0),
                         parent=int(item.get("parent_rpid") or 0),
+                        bvid=bvid,
                     )
                     reply_rpid = res.get("rpid", "")
                     status = "replied"
@@ -1133,7 +1216,7 @@ class BilibiliSurfer:
             {
                 "msg_type": "reply_me",
                 "msg_id": msg_id,
-                "bvid": "",
+                "bvid": bvid,
                 "aid": aid,
                 "video_title": title,
                 "root_rpid": item.get("root_rpid") or "",
